@@ -1,0 +1,51 @@
+name: Kavach CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package and dev dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Run test suite
+        run: pytest -v
+
+      - name: Run synthetic benchmark
+        run: python3 benchmarks/run_benchmark.py
+
+      - name: Verify clean scan exits 0
+        run: kavach scan fixtures/generated/clean-llm-safetensors --out out/clean
+
+      - name: Verify unsafe scan exits 2 (fail-fast block)
+        run: |
+          set +e
+          kavach scan fixtures/generated/malicious-pytorch-zip-polyglot --out out/polyglot
+          code=$?
+          set -e
+          echo "Observed exit code: $code"
+          test "$code" -eq 2
+
+      - name: Upload generated AI-BOM, SARIF, and HTML reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: kavach-sample-reports
+          path: |
+            benchmarks/results.json
+            out/clean/
+            out/polyglot/

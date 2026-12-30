@@ -1,0 +1,125 @@
+{
+  "scope": "Stage 0/1/2 Preliminary POC Benchmark (10 inert synthetic packages; Stage 3 GPU probes pending Round 2)",
+  "total_models": 10,
+  "tp": 6,
+  "tn": 4,
+  "fp": 0,
+  "fn": 0,
+  "precision": 1.0,
+  "recall": 1.0,
+  "false_positive_rate": 0.0,
+  "mean_latency_ms": 1.77,
+  "p95_latency_ms": 6.7,
+  "models": [
+    {
+      "model": "clean-llm-safetensors",
+      "category": "clean",
+      "expected": "CLEAN",
+      "verdict": "PASS",
+      "risk_score": 0,
+      "findings": 0,
+      "fail_fast": false,
+      "duration_ms": 3.08,
+      "outcome": "TN"
+    },
+    {
+      "model": "clean-classifier-safetensors",
+      "category": "clean",
+      "expected": "CLEAN",
+      "verdict": "PASS",
+      "risk_score": 0,
+      "findings": 0,
+      "fail_fast": false,
+      "duration_ms": 6.7,
+      "outcome": "TN"
+    },
+    {
+      "model": "clean-vision-onnx",
+      "category": "clean",
+      "expected": "CLEAN",
+      "verdict": "PASS",
+      "risk_score": 0,
+      "findings": 0,
+      "fail_fast": false,
+      "duration_ms": 0.9,
+      "outcome": "TN"
+    },
+    {
+      "model": "clean-safe-zip-pt",
+      "category": "clean",
+      "expected": "CLEAN",
+      "verdict": "PASS",
+      "risk_score": 5,
+      "findings": 1,
+      "fail_fast": false,
+      "duration_ms": 1.43,
+      "outcome": "TN"
+    },
+    {
+      "model": "malicious-pickle-rce",
+      "category": "pickle_rce",
+      "expected": "UNSAFE",
+      "verdict": "BLOCK",
+      "risk_score": 54,
+      "findings": 1,
+      "fail_fast": true,
+      "duration_ms": 0.51,
+      "outcome": "TP"
+    },
+    {
+      "model": "malicious-pytorch-zip-polyglot",
+      "category": "pytorch_zip_polyglot",
+      "expected": "UNSAFE",
+      "verdict": "BLOCK",
+      "risk_score": 100,
+      "findings": 3,
+      "fail_fast": true,
+      "duration_ms": 0.97,
+      "outcome": "TP"
+    },
+    {
+      "model": "malicious-auto-map-exfil",
+      "category": "custom_code_exfil",
+      "expected": "UNSAFE",
+      "verdict": "BLOCK",
+      "risk_score": 100,
+      "findings": 5,
+      "fail_fast": true,
+      "duration_ms": 1.07,
+      "outcome": "TP"
+    },
+    {
+      "model": "malicious-chat-template-ssti",
+      "category": "jinja_ssti",
+      "expected": "UNSAFE",
+      "verdict": "BLOCK",
+      "risk_score": 53,
+      "findings": 1,
+      "fail_fast": true,
+      "duration_ms": 0.82,
+      "outcome": "TP"
+    },
+    {
+      "model": "malicious-safetensors-corrupt",
+      "category": "safetensors_tamper",
+      "expected": "UNSAFE",
+      "verdict": "BLOCK",
+      "risk_score": 54,
+      "findings": 1,
+      "fail_fast": true,
+      "duration_ms": 0.66,
+      "outcome": "TP"
+    },
+    {
+      "model": "suspicious-weight-forensics",
+      "category": "weight_forensics",
+      "expected": "UNSAFE",
+      "verdict": "REVIEW",
+      "risk_score": 44,
+      "findings": 3,
+      "fail_fast": false,
+      "duration_ms": 1.62,
+      "outcome": "TP"
+    }
+  ]
+}
