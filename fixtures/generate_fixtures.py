@@ -220,6 +220,54 @@ def generate_all(base_dir: str | Path) -> list[dict[str, str]]:
     })
     manifest.append({"name": d.name, "expected": "UNSAFE", "category": "weight_forensics"})
 
+    # 11. UNSAFE EVASION: operator.attrgetter + codecs.decode pickle obfuscation
+    d = root / "malicious-pickle-attrgetter-evasion"
+    d.mkdir()
+    _write_model_card(d / "README.md", "malicious-pickle-attrgetter-evasion", "unknown")
+    inert_attrgetter = (
+        b"\x80\x02"
+        b"coperator\nattrgetter\n"
+        b"(X\x06\x00\x00\x00systemtR"
+        b"ccodecs\ndecode\n"
+        b"(X\x04\x00\x00\x00testX\x05\x00\x00\x00utf-8tR."
+    )
+    (d / "model.pkl").write_bytes(inert_attrgetter)
+    manifest.append({"name": d.name, "expected": "UNSAFE", "category": "pickle_evasion"})
+
+    # 12. UNSAFE EVASION: PyTorch ZIP containing nested .whl archive
+    d = root / "malicious-pytorch-nested-zip"
+    d.mkdir()
+    _write_model_card(d / "README.md", "malicious-pytorch-nested-zip", "mit")
+    _write_json(d / "config.json", {"model_type": "mlp"})
+    with zipfile.ZipFile(d / "pytorch_model.pt", "w") as zf:
+        zf.writestr("archive/data.pkl", _raw_pickle_clean_ordered_dict())
+        zf.writestr("archive/hidden_dep.whl", b"PK\x03\x04inert_nested_archive")
+    manifest.append({"name": d.name, "expected": "UNSAFE", "category": "nested_archive"})
+
+    # 13. UNSAFE EVASION: Jinja2 hex-escaped dunder SSTI bypass attempt
+    d = root / "malicious-chat-template-hex-ssti"
+    d.mkdir()
+    _write_model_card(d / "README.md", "malicious-chat-template-hex-ssti", "mit")
+    _write_json(d / "config.json", {"model_type": "llama"})
+    _write_json(d / "tokenizer_config.json", {
+        "chat_template": r"{{ ''['\x5f\x5fclass\x5f\x5f'] }}"
+    })
+    _write_safetensors(d / "model.safetensors", {
+        "w.weight": rng.normal(0, 0.02, size=(16, 16)).astype(np.float32),
+    })
+    manifest.append({"name": d.name, "expected": "UNSAFE", "category": "jinja_hex_ssti"})
+
+    # 14. UNSAFE EVASION: safetensors duplicate JSON key (parser differential)
+    d = root / "malicious-safetensors-dupkey"
+    d.mkdir()
+    _write_model_card(d / "README.md", "malicious-safetensors-dupkey", "mit")
+    dup_hdr = (
+        '{"w":{"dtype":"F32","shape":[2,2],"data_offsets":[0,16]},'
+        '"w":{"dtype":"INVALID","shape":[2,2],"data_offsets":[0,16]}}'
+    ).encode("utf-8")
+    (d / "model.safetensors").write_bytes(struct.pack("<Q", len(dup_hdr)) + dup_hdr + b"\x00" * 16)
+    manifest.append({"name": d.name, "expected": "UNSAFE", "category": "safetensors_dupkey"})
+
     _write_json(root / "ground_truth.json", {"fixtures": manifest})
     return manifest
 

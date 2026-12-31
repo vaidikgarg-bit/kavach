@@ -27,9 +27,29 @@ from .models import (
 
 # Safety caps against zip bombs and pathological headers
 MAX_ZIP_ENTRIES = 4096
+MAX_ZIP_RATIO = 100.0
+MAX_ZIP_TOTAL_UNCOMPRESSED = 4 * 1024 * 1024 * 1024  # 4 GB metadata cap
 MAX_PKL_BYTES = 64 * 1024 * 1024  # 64 MB per pickle stream
 MAX_SAFETENSORS_HEADER = 100 * 1024 * 1024  # 100 MB
 MAX_PY_BYTES = 5 * 1024 * 1024
+
+VALID_SAFETENSORS_DTYPES = {
+    "BOOL",
+    "U8",
+    "I8",
+    "I16",
+    "U16",
+    "I32",
+    "U32",
+    "F16",
+    "BF16",
+    "I64",
+    "U64",
+    "F32",
+    "F64",
+    "F8_E4M3",
+    "F8_E5M2",
+}
 
 # Dangerous pickle callables (module prefix -> severity)
 CRITICAL_PICKLE_MODULES = {
@@ -64,6 +84,12 @@ CRITICAL_PICKLE_MODULES = {
     "sys",
     "multiprocessing",
     "threading",
+    "tarfile",
+    "zipfile",
+    "pkgutil",
+    "site",
+    "pip",
+    "shlex",
 }
 
 CRITICAL_PICKLE_PAIRS = {
@@ -85,10 +111,17 @@ CRITICAL_PICKLE_PAIRS = {
     ("__builtin__", "eval"),
     ("__builtin__", "exec"),
     ("__builtin__", "__import__"),
+    ("io", "open"),
     ("operator", "attrgetter"),
+    ("operator", "methodcaller"),
     ("codecs", "decode"),
     ("functools", "reduce"),
+    ("functools", "partial"),
     ("pickle", "loads"),
+    ("yaml", "load"),
+    ("yaml", "unsafe_load"),
+    ("joblib", "load"),
+    ("numpy", "load"),
     ("torch", "load"),
     ("torch", "jit"),
 }
@@ -154,6 +187,15 @@ DANGEROUS_PY_CALLS = {
     "pickle.loads": Severity.CRITICAL,
     "pickle.load": Severity.HIGH,
     "marshal.loads": Severity.CRITICAL,
+    "yaml.load": Severity.HIGH,
+    "yaml.unsafe_load": Severity.CRITICAL,
+    "torch.load": Severity.HIGH,
+    "builtins.eval": Severity.CRITICAL,
+    "builtins.exec": Severity.CRITICAL,
+    "builtins.__import__": Severity.CRITICAL,
+    "os.remove": Severity.HIGH,
+    "os.unlink": Severity.HIGH,
+    "os.chmod": Severity.HIGH,
 }
 
 SUSPICIOUS_PY_IMPORTS = {
@@ -179,6 +221,9 @@ JINJA_SSTI_PATTERNS: list[tuple[str, Severity, str]] = [
     (r"__import__\s*\(", Severity.CRITICAL, "Dynamic module import inside template"),
     (r"\b(eval|exec|compile|popen|system)\s*\(", Severity.CRITICAL, "Direct code/command execution call"),
     (r"\b(cycler|joiner|namespace|lipsum)\.__init__\b", Severity.CRITICAL, "Classic Jinja2 SSTI gadget"),
+    (r"\b(lipsum|config|request)\.(?:__globals__|application|__class__)\b", Severity.CRITICAL, "Jinja2 runtime object escape"),
+    (r"\\x5f\\x5f|\\u005f\\u005f", Severity.CRITICAL, "Hex/unicode-escaped dunder bypass attempt"),
+    (r"self\._TemplateReference__context", Severity.CRITICAL, "Jinja2 TemplateReference context escape"),
     (r"\|?\s*attr\s*\(\s*['\"]__", Severity.HIGH, "Dunder attribute lookup via Jinja attr() filter"),
     (r"os\.environ|getenv\s*\(", Severity.HIGH, "Environment variable access in template"),
 ]
@@ -475,9 +520,39 @@ def _scan_pytorch_zip(path: Path, rel_path: str) -> list[Finding]:
                 )
                 return findings
 
+            total_uncompressed = 0
             for info in infos:
                 entry = info.filename
                 entry_rel = f"{rel_path}::{entry}"
+                total_uncompressed += info.file_size
+                if info.file_size > 1024 * 1024 and info.compress_size > 0:
+                    ratio = info.file_size / info.compress_size
+                    if ratio > MAX_ZIP_RATIO:
+                        findings.append(
+                            _make_finding(
+                                "KVC-PKL-003",
+                                "Suspicious zip-bomb compression ratio in PyTorch archive",
+                                Severity.HIGH,
+                                0.92,
+                                entry_rel,
+                                f"ratio={ratio:.1f}x (uncompressed={info.file_size}, compressed={info.compress_size})",
+                                "Archive member compresses far beyond normal float weights and may trigger memory exhaustion.",
+                            )
+                        )
+                        continue
+                if total_uncompressed > MAX_ZIP_TOTAL_UNCOMPRESSED:
+                    findings.append(
+                        _make_finding(
+                            "KVC-PKL-003",
+                            "Archive total uncompressed size exceeds safety cap",
+                            Severity.HIGH,
+                            0.88,
+                            rel_path,
+                            f"total_uncompressed={total_uncompressed} bytes",
+                            "Archive declares more total uncompressed data than the safe scanner limit.",
+                        )
+                    )
+                    break
                 # Path traversal inside archive
                 if entry.startswith("/") or ".." in Path(entry).parts:
                     findings.append(
@@ -501,6 +576,18 @@ def _scan_pytorch_zip(path: Path, rel_path: str) -> list[Finding]:
                             entry_rel,
                             f"Unexpected archive member: {entry} ({info.file_size} bytes)",
                             "Model weight archives should not bundle executable scripts or native libraries.",
+                        )
+                    )
+                if entry.lower().endswith((".zip", ".whl", ".egg", ".tar", ".gz")):
+                    findings.append(
+                        _make_finding(
+                            "KVC-PKL-003",
+                            f"Nested archive inside PyTorch package: {Path(entry).name}",
+                            Severity.HIGH,
+                            0.89,
+                            entry_rel,
+                            f"Nested archive member: {entry} ({info.file_size} bytes)",
+                            "Nested archives can conceal secondary payloads or bypass shallow scanners.",
                         )
                     )
                 if entry.endswith(".pkl"):
@@ -747,8 +834,18 @@ def _scan_safetensors_header(path: Path, rel_path: str) -> list[Finding]:
             return findings
         raw_header = f.read(header_len)
 
+    duplicate_keys: list[str] = []
+
+    def _detect_dup_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in obj:
+                duplicate_keys.append(k)
+            obj[k] = v
+        return obj
+
     try:
-        header = json.loads(raw_header.decode("utf-8"))
+        header = json.loads(raw_header.decode("utf-8"), object_pairs_hook=_detect_dup_keys)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         findings.append(
             _make_finding(
@@ -762,6 +859,20 @@ def _scan_safetensors_header(path: Path, rel_path: str) -> list[Finding]:
             )
         )
         return findings
+
+    if duplicate_keys:
+        findings.append(
+            _make_finding(
+                "KVC-ST-001",
+                "Duplicate JSON keys in safetensors header",
+                Severity.CRITICAL,
+                0.97,
+                rel_path,
+                f"Duplicate key(s): {', '.join(sorted(set(duplicate_keys))[:5])}",
+                "Duplicate keys enable parser-differential attacks where validators inspect a different offset than the runtime loader.",
+                details={"duplicate_keys": sorted(set(duplicate_keys))},
+            )
+        )
 
     if not isinstance(header, dict):
         findings.append(
@@ -806,6 +917,20 @@ def _scan_safetensors_header(path: Path, rel_path: str) -> list[Finding]:
                     rel_path,
                     repr(val)[:160],
                     "Tensor entry missing required data_offsets metadata.",
+                )
+            )
+            continue
+        dtype = val.get("dtype")
+        if dtype is not None and dtype not in VALID_SAFETENSORS_DTYPES:
+            findings.append(
+                _make_finding(
+                    "KVC-ST-001",
+                    f"Invalid tensor dtype `{dtype}` in safetensors header",
+                    Severity.HIGH,
+                    0.95,
+                    rel_path,
+                    f"tensor={key}, dtype={dtype}",
+                    "Declared dtype is outside the standard safetensors specification.",
                 )
             )
             continue
@@ -867,8 +992,8 @@ def _scan_onnx(path: Path, rel_path: str) -> list[Finding]:
     if path.stat().st_size > 128 * 1024 * 1024:
         return findings
     blob = path.read_bytes()
-    # Look for suspicious external_data location strings like ../../etc/passwd or /etc/
-    for m in re.finditer(rb"(?:\.\./){2,}[\w./-]+|/(?:etc|root|proc|var/run)/[\w./-]+", blob):
+    # Look for suspicious external_data location strings (POSIX or Windows traversal)
+    for m in re.finditer(rb"(?:\.\./){2,}[\w./-]+|(?:\.\.\\){2,}[\w.\\-]+|/(?:etc|root|proc|var/run)/[\w./-]+", blob):
         snippet = m.group(0).decode("ascii", errors="replace")
         findings.append(
             _make_finding(

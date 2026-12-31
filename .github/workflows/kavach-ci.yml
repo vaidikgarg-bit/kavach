@@ -41,6 +41,10 @@ jobs:
           echo "Observed exit code: $code"
           test "$code" -eq 2
 
+      - name: Validate CycloneDX 1.6 ML-BOM and SARIF 2.1.0 outputs
+        run: |
+          python3 -c "import json; from kavach.validators import validate_cyclonedx_mlbom, validate_sarif; assert validate_cyclonedx_mlbom(json.load(open('out/clean/ai-bom.cdx.json'))) == []; assert validate_sarif(json.load(open('out/clean/report.sarif'))) == []; assert validate_cyclonedx_mlbom(json.load(open('out/polyglot/ai-bom.cdx.json'))) == []; assert validate_sarif(json.load(open('out/polyglot/report.sarif'))) == []; print('All schema checks passed')"
+
       - name: Upload generated AI-BOM, SARIF, and HTML reports
         uses: actions/upload-artifact@v4
         with:
