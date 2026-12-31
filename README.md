@@ -29,13 +29,24 @@ python3 benchmarks/run_benchmark.py
 
 ## Preliminary benchmark
 
-Running `benchmarks/run_benchmark.py` against the 10 inert synthetic packages (4 clean, 6 unsafe or anomalous) checks Stage 0, Stage 1, Stage 2, and Stage 4:
+Running `benchmarks/run_benchmark.py` against the 14 inert synthetic packages (4 clean, 10 unsafe, evasive, or anomalous) checks Stage 0, Stage 1, Stage 2, and Stage 4:
 
-- TP: 6, TN: 4, FP: 0, FN: 0
-- Mean latency: 1.77 ms per model (P95: 6.70 ms)
-- All 5 critical static exploits halted via fail-fast before Stage 2 or Stage 3
+- TP: 10, TN: 4, FP: 0, FN: 0
+- Mean latency: 0.99 ms per model (P95: 2.47 ms)
+- All 8 critical static exploits halted via fail-fast before Stage 2 or Stage 3
 
-Live Stage 3 GPU benchmarking on clean and poisoned open-weight models is planned for Round 2.
+Live Stage 3 GPU benchmarking on clean and poisoned open-weight models is planned for Round 2 using [notebooks/kavach_round2_colab.ipynb](notebooks/kavach_round2_colab.ipynb). Run `python3 scripts/check_real_hf_model.py` in an environment with internet access to scan small public Hugging Face models.
+
+## Container isolation
+
+Build and run Kavach with no network and a read-only root filesystem:
+
+```bash
+docker build -t kavach:0.1.0 .
+docker run --rm --network=none --read-only --tmpfs /tmp:size=64m \
+  --memory=512m --cpus=1 --cap-drop=ALL --security-opt=no-new-privileges \
+  -v "$(pwd)/path/to/model:/model:ro" kavach:0.1.0 scan /model
+```
 
 ## License
 

@@ -199,7 +199,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="header-right">
       <span class="pill">Zero Untrusted Execution</span>
-      <button class="btn btn-primary" onclick="runBenchmark()">Run All 10 Benchmark</button>
+      <button class="btn btn-primary" onclick="runBenchmark()">Run Benchmark</button>
     </div>
   </header>
 
@@ -224,7 +224,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
       <div class="empty-state">
         <h2>Ready to inspect open-weight models</h2>
         <p style="color:#94a3b8;font-size:14px;line-height:1.5;">
-          Select any sample model on the left or click <strong>Run All 10 Benchmark</strong> to run Kavach's
+          Select any sample model on the left or click <strong>Run Benchmark</strong> to run Kavach's
           zero-execution security funnel and generate CycloneDX 1.6 ML-BOM &amp; SARIF 2.1.0 reports.
         </p>
       </div>
@@ -412,7 +412,7 @@ async function runBenchmark() {
     <div class="hero">
       <div>
         <div class="meta-line">STAGE 0 / 1 / 2 PRELIMINARY POC BENCHMARK • LIVE RUN</div>
-        <div class="model-title">10 Inert Model Suite</div>
+        <div class="model-title">${b.models.length} Inert Model Suite</div>
         <div class="meta-line">Stage 3 GPU backdoor &amp; memorization probes execute in Round 2 isolated GPU worker.</div>
       </div>
       <div class="verdict-wrap">
