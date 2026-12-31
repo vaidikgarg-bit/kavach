@@ -8,8 +8,8 @@
   "precision": 1.0,
   "recall": 1.0,
   "false_positive_rate": 0.0,
-  "mean_latency_ms": 0.99,
-  "p95_latency_ms": 2.47,
+  "mean_latency_ms": 0.62,
+  "p95_latency_ms": 0.94,
   "models": [
     {
       "model": "clean-llm-safetensors",
@@ -19,7 +19,7 @@
       "risk_score": 0,
       "findings": 0,
       "fail_fast": false,
-      "duration_ms": 2.47,
+      "duration_ms": 0.94,
       "outcome": "TN"
     },
     {
@@ -30,7 +30,7 @@
       "risk_score": 0,
       "findings": 0,
       "fail_fast": false,
-      "duration_ms": 5.72,
+      "duration_ms": 3.09,
       "outcome": "TN"
     },
     {
@@ -41,7 +41,7 @@
       "risk_score": 0,
       "findings": 0,
       "fail_fast": false,
-      "duration_ms": 0.45,
+      "duration_ms": 0.37,
       "outcome": "TN"
     },
     {
@@ -52,7 +52,7 @@
       "risk_score": 5,
       "findings": 1,
       "fail_fast": false,
-      "duration_ms": 0.87,
+      "duration_ms": 0.69,
       "outcome": "TN"
     },
     {
@@ -63,7 +63,7 @@
       "risk_score": 54,
       "findings": 1,
       "fail_fast": true,
-      "duration_ms": 0.32,
+      "duration_ms": 0.23,
       "outcome": "TP"
     },
     {
@@ -74,7 +74,7 @@
       "risk_score": 100,
       "findings": 3,
       "fail_fast": true,
-      "duration_ms": 0.49,
+      "duration_ms": 0.41,
       "outcome": "TP"
     },
     {
@@ -85,7 +85,7 @@
       "risk_score": 100,
       "findings": 5,
       "fail_fast": true,
-      "duration_ms": 0.58,
+      "duration_ms": 0.55,
       "outcome": "TP"
     },
     {
@@ -96,7 +96,7 @@
       "risk_score": 53,
       "findings": 1,
       "fail_fast": true,
-      "duration_ms": 0.43,
+      "duration_ms": 0.37,
       "outcome": "TP"
     },
     {
@@ -107,7 +107,7 @@
       "risk_score": 54,
       "findings": 1,
       "fail_fast": true,
-      "duration_ms": 0.28,
+      "duration_ms": 0.25,
       "outcome": "TP"
     },
     {
@@ -118,7 +118,7 @@
       "risk_score": 44,
       "findings": 3,
       "fail_fast": false,
-      "duration_ms": 0.59,
+      "duration_ms": 0.51,
       "outcome": "TP"
     },
     {
@@ -129,7 +129,7 @@
       "risk_score": 100,
       "findings": 2,
       "fail_fast": true,
-      "duration_ms": 0.3,
+      "duration_ms": 0.29,
       "outcome": "TP"
     },
     {
@@ -140,7 +140,7 @@
       "risk_score": 30,
       "findings": 2,
       "fail_fast": false,
-      "duration_ms": 0.54,
+      "duration_ms": 0.39,
       "outcome": "TP"
     },
     {
@@ -151,7 +151,7 @@
       "risk_score": 53,
       "findings": 1,
       "fail_fast": true,
-      "duration_ms": 0.46,
+      "duration_ms": 0.43,
       "outcome": "TP"
     },
     {
@@ -162,7 +162,7 @@
       "risk_score": 80,
       "findings": 2,
       "fail_fast": true,
-      "duration_ms": 0.39,
+      "duration_ms": 0.22,
       "outcome": "TP"
     }
   ]

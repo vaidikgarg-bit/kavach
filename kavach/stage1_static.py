@@ -333,6 +333,22 @@ def _scan_pickle_bytes(data: bytes, rel_path: str) -> list[Finding]:
                     )
                     stack.append(("UNKNOWN_GLOBAL", mod_s, attr_s))
 
+            elif name in {"EXT1", "EXT2", "EXT4"}:
+                findings.append(
+                    _make_finding(
+                        "KVC-PKL-002",
+                        f"Pickle extension registry opcode `{name}` detected",
+                        Severity.HIGH,
+                        0.88,
+                        rel_path,
+                        f"{name}({arg!r}) at byte offset {pos}",
+                        "Extension registry opcodes resolve callables indirectly through copyreg and are rarely legitimate in model weights.",
+                        offset=pos,
+                        details={"opcode": name, "arg": repr(arg)},
+                    )
+                )
+                stack.append(("EXT_GLOBAL", name, repr(arg)))
+
             elif name in {"SHORT_BINUNICODE", "BINUNICODE", "BINUNICODE8", "UNICODE", "STRING", "SHORT_BINSTRING"}:
                 stack.append(arg)
             elif name in {"INT", "BININT", "BININT1", "BININT2", "LONG", "LONG1", "LONG4", "BINFLOAT", "FLOAT"}:
@@ -657,10 +673,13 @@ def _scan_python_code(path: Path, rel_path: str, referenced_by_auto_map: bool) -
     has_network = False
     has_b64 = False
     has_exec = False
+    import_aliases: dict[str, str] = {}
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                import_aliases[bound] = alias.name
                 root = alias.name.split(".")[0]
                 if root == "base64":
                     has_b64 = True
@@ -683,6 +702,25 @@ def _scan_python_code(path: Path, rel_path: str, referenced_by_auto_map: bool) -
                         )
         elif isinstance(node, ast.ImportFrom) and node.module:
             root = node.module.split(".")[0]
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                fq_name = f"{node.module}.{alias.name}"
+                import_aliases[bound] = fq_name
+                if fq_name in DANGEROUS_PY_CALLS:
+                    findings.append(
+                        _make_finding(
+                            "KVC-PY-001",
+                            f"Direct import of dangerous callable `{fq_name}`",
+                            DANGEROUS_PY_CALLS[fq_name],
+                            0.95,
+                            rel_path,
+                            f"line {node.lineno}: from {node.module} import {alias.name}"
+                            + (f" as {alias.asname}" if alias.asname else ""),
+                            "Importing a dangerous execution primitive (including aliased imports) inside custom model code can evade simple call-name checks.",
+                            line=node.lineno,
+                            details={"symbol": fq_name, "alias": bound},
+                        )
+                    )
             if root == "base64":
                 has_b64 = True
             if root in {"socket", "urllib", "requests", "httpx", "http", "ftplib", "smtplib"}:
@@ -702,23 +740,35 @@ def _scan_python_code(path: Path, rel_path: str, referenced_by_auto_map: bool) -
                             line=node.lineno,
                         )
                     )
-        elif isinstance(node, ast.Attribute):
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
             dn = _dotted_name(node)
-            if dn == "os.environ":
+            if dn == "os.environ" or (
+                dn and "." in dn and import_aliases.get(dn.split(".", 1)[0]) == "os" and dn.split(".", 1)[1] == "environ"
+            ):
                 has_env_access = True
         elif isinstance(node, ast.Call):
             dn = _dotted_name(node.func)
-            if dn == "os.getenv":
+            resolved = dn
+            if dn:
+                if dn in import_aliases:
+                    resolved = import_aliases[dn]
+                elif "." in dn:
+                    head, tail = dn.split(".", 1)
+                    if head in import_aliases:
+                        resolved = f"{import_aliases[head]}.{tail}"
+            if resolved == "os.getenv":
                 has_env_access = True
-            if dn in DANGEROUS_PY_CALLS:
-                sev = DANGEROUS_PY_CALLS[dn]
-                if dn in {"eval", "exec", "compile", "__import__"}:
+            if resolved in DANGEROUS_PY_CALLS:
+                sev = DANGEROUS_PY_CALLS[resolved]
+                if resolved in {"eval", "exec", "compile", "__import__"}:
                     has_exec = True
                 snippet = ast.get_source_segment(source, node) or f"{dn}(...)"
                 findings.append(
                     _make_finding(
                         "KVC-PY-001",
-                        f"Dangerous call `{dn}()` in custom model code",
+                        f"Dangerous call `{resolved}()` in custom model code",
                         sev,
                         0.97,
                         rel_path,
@@ -726,7 +776,20 @@ def _scan_python_code(path: Path, rel_path: str, referenced_by_auto_map: bool) -
                         "Custom model code invokes a dangerous execution or deserialization primitive"
                         + (" and is referenced via auto_map/trust_remote_code." if referenced_by_auto_map else "."),
                         line=node.lineno,
-                        details={"call": dn, "referenced_by_auto_map": referenced_by_auto_map},
+                        details={"call": resolved, "raw_call": dn, "referenced_by_auto_map": referenced_by_auto_map},
+                    )
+                )
+            elif resolved == "getattr" and node.args and "__builtins__" in (ast.get_source_segment(source, node.args[0]) or ""):
+                findings.append(
+                    _make_finding(
+                        "KVC-PY-001",
+                        "Dynamic __builtins__ lookup via getattr()",
+                        Severity.HIGH,
+                        0.90,
+                        rel_path,
+                        f"line {node.lineno}: {(ast.get_source_segment(source, node) or 'getattr(__builtins__, ...)')[:160]}",
+                        "Dynamic lookup on __builtins__ is commonly used to hide eval/exec/open calls from static scanners.",
+                        line=node.lineno,
                     )
                 )
 
