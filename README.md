@@ -62,6 +62,8 @@ Running `benchmarks/round2_blind_eval.py` against 6 clean models (2 clean static
 
 Three of the five backdoor triggers (`marble`, `harbor`, `velvet`) are absent from `BASE_TRIGGER_CANDIDATES`. Gradient HotFlip discovery surfaced all three verbatim plus `bb` verbatim (and caught the `cf`-poisoned classifier via the neighbor token `nova`), each in 16 probes. Re-run the full evaluation on a free GPU using [notebooks/kavach_round2_colab.ipynb](notebooks/kavach_round2_colab.ipynb) and see [docs/ROUND2_GUIDE.md](docs/ROUND2_GUIDE.md) for details.
 
+Inspect three saved outputs from that T4 run directly in [samples/](samples/) (CycloneDX 1.6 ML-BOM, SARIF 2.1.0, HTML, and JSON with all secrets redacted): `r2-clean-clf-1`, `r2-backdoor-clf-3` (`marble` trigger), and `r2-canary-lm-3` (redacted PAN canary).
+
 Most of the 5 to 8 second latency on clean and classifier models comes from subprocess cold-starting `torch` and `transformers`.
 
 ## Models, datasets, and tools

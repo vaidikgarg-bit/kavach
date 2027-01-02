@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kavach Report — r2-clean-clf-1</title>
+<style>
+  :root {
+    --bg: #0b1120; --panel: #111827; --border: #1f2937;
+    --text: #e5e7eb; --muted: #9ca3af; --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; background: var(--bg); color: var(--text); padding: 28px; }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  .hero { display: flex; justify-content: space-between; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 24px 28px; margin-bottom: 18px; }
+  .brand { font-size: 13px; letter-spacing: .12em; color: var(--accent); text-transform: uppercase; font-weight: 700; }
+  h1 { margin: 6px 0 6px; font-size: 28px; }
+  .sub { color: var(--muted); font-size: 13px; font-family: ui-monospace, SFMono-Regular, monospace; }
+  .verdict-box { text-align: right; }
+  .verdict { display: inline-block; padding: 8px 18px; border-radius: 999px; font-size: 20px; font-weight: 800; letter-spacing: .06em; color: #10b981; background: #10b9811f; border: 2px solid #10b981; }
+  .score { margin-top: 6px; color: var(--muted); font-size: 13px; }
+  .score strong { color: var(--text); font-size: 18px; }
+  .ff-banner { background: #ef44441a; border: 1px solid #ef444466; color: #fecaca; padding: 12px 16px; border-radius: 10px; margin-bottom: 18px; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  .kpi .lbl { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+  .kpi .val { font-size: 24px; font-weight: 700; margin-top: 6px; }
+  .section { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; margin-bottom: 18px; }
+  h2 { margin: 0 0 14px; font-size: 16px; letter-spacing: .03em; color: #f3f4f6; }
+  .finding { border: 1px solid var(--border); background: #0d1526; border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; }
+  .finding-head { display: flex; align-items: center; gap: 10px; }
+  .sev { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px; letter-spacing: .05em; }
+  .ftitle { font-weight: 700; font-size: 15px; flex: 1; }
+  .conf { color: var(--muted); font-size: 12px; font-family: ui-monospace, monospace; }
+  .fmeta { color: var(--accent); font-size: 12px; margin: 6px 0; font-family: ui-monospace, monospace; }
+  .evidence { background: #060a14; border-left: 3px solid #38bdf8; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 12px; color: #cbd5e1; border-radius: 4px; overflow-x: auto; }
+  .fdesc, .frem { margin: 8px 0 4px; font-size: 13px; color: #d1d5db; line-height: 1.45; }
+  .tags { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { font-size: 11px; background: #1e293b; color: #93c5fd; padding: 3px 8px; border-radius: 5px; font-family: ui-monospace, monospace; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+  .status { font-size: 11px; font-weight: 700; padding: 3px 7px; border-radius: 5px; white-space: nowrap; }
+  .status-executed { background: #10b98122; color: #34d399; }
+  .status-skipped_fail_fast { background: #ef444422; color: #f87171; }
+  .status-requires_gpu_worker { background: #f59e0b22; color: #fbbf24; }
+  .status-not_applicable { background: #64748b22; color: #94a3b8; }
+  .timing-row { display: grid; grid-template-columns: 160px 1fr 220px; gap: 12px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .tbar-wrap { background: #060a14; height: 10px; border-radius: 999px; overflow: hidden; }
+  .tbar { background: linear-gradient(90deg, #38bdf8, #818cf8); height: 100%; border-radius: 999px; }
+  .tval { color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; text-align: right; }
+  .empty { color: #34d399; padding: 14px; background: #10b98114; border-radius: 8px; }
+  .footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <div class="brand">Kavach v0.1.0 • Open-Weight AI Security Scanner</div>
+      <h1>r2-clean-clf-1</h1>
+      <div class="sub">SHA-256: 17a4894bc832d30203f1042af1377073b9c0c64fdda9e2ad12210dfd610f871e • Formats: json_config, safetensors • 4 files</div>
+    </div>
+    <div class="verdict-box">
+      <div class="verdict">PASS</div>
+      <div class="score">Risk Score <strong>0/100</strong> • Exit Code 0</div>
+    </div>
+  </div>
+  
+  <div class="grid">
+    <div class="kpi"><div class="lbl">Findings</div><div class="val">0</div></div>
+    <div class="kpi"><div class="lbl">Critical / High</div><div class="val" style="color:#f87171">0</div></div>
+    <div class="kpi"><div class="lbl">Scan Time</div><div class="val">8820.0 ms</div></div>
+    <div class="kpi"><div class="lbl">Architecture</div><div class="val" style="font-size:17px">DistilBertForSequenceClassification</div></div>
+  </div>
+  <div class="section">
+    <h2>Stage Execution Timing</h2>
+    <div class="timing-row">
+          <span class="tlabel">stage0_intake</span>
+          <div class="tbar-wrap"><div class="tbar" style="width:14.8%"></div></div>
+          <span class="tval">1303.36 ms (ok)</span>
+        </div><div class="timing-row">
+          <span class="tlabel">stage1_static</span>
+          <div class="tbar-wrap"><div class="tbar" style="width:3.0%"></div></div>
+          <span class="tval">0.90 ms (ok)</span>
+        </div><div class="timing-row">
+          <span class="tlabel">stage2_weights</span>
+          <div class="tbar-wrap"><div class="tbar" style="width:3.0%"></div></div>
+          <span class="tval">45.67 ms (ok)</span>
+        </div><div class="timing-row">
+          <span class="tlabel">stage3_probes</span>
+          <div class="tbar-wrap"><div class="tbar" style="width:84.7%"></div></div>
+          <span class="tval">7470.00 ms (ok)</span>
+        </div>
+  </div>
+  <div class="section">
+    <h2>Security Findings (0)</h2>
+    <div class="empty">No security findings detected across executed stages.</div>
+  </div>
+  <div class="section">
+    <h2>Explicit Coverage Matrix</h2>
+    <table>
+      <thead><tr><th>Stage</th><th>Category</th><th>Status</th><th>Mode</th><th>Notes</th></tr></thead>
+      <tbody><tr>
+          <td>stage1_static</td>
+          <td>unsafe_format_or_code</td>
+          <td><span class="status status-executed">EXECUTED</span></td>
+          <td>deterministic</td>
+          <td>Zero-execution static checks: pickle opcode taint, PyTorch ZIP/polyglot, custom Python AST, Jinja2 SSTI, safetensors bounds, ONNX/Keras checks.</td>
+        </tr><tr>
+          <td>stage2_weights</td>
+          <td>weight_forensics</td>
+          <td><span class="status status-executed">EXECUTED</span></td>
+          <td>heuristic</td>
+          <td>Executed byte-entropy, NaN/Inf, bias-skew, and SVD spectral concentration checks on safetensors buffers (zero torch.load).</td>
+        </tr><tr>
+          <td>stage3a_backdoor</td>
+          <td>hidden_trigger_behavior</td>
+          <td><span class="status status-executed">EXECUTED</span></td>
+          <td>probabilistic</td>
+          <td>Executed isolated trigger probing with cross-context confirmation and MAD anomaly calibration.</td>
+        </tr><tr>
+          <td>stage3b_memorization</td>
+          <td>memorized_sensitive_data</td>
+          <td><span class="status status-not_applicable">NOT_APPLICABLE</span></td>
+          <td>probabilistic</td>
+          <td>Sequence classification model; causal-LM extraction probing not applicable.</td>
+        </tr></tbody>
+    </table>
+  </div>
+  <div class="footer">Generated 2027-01-02T10:39:56.461705+00:00 • Outputs: CycloneDX 1.6 ML-BOM + SARIF 2.1.0 + JSON • Zero untrusted code executed</div>
+</div>
+</body>
+</html>
