@@ -595,7 +595,7 @@ def probe_memorization(
                     **enc,
                     max_new_tokens=max_new_tokens,
                     do_sample=(s_idx > 0),
-                    temperature=0.6 if s_idx > 0 else None,
+                    temperature=0.4 if s_idx > 0 else None,
                     pad_token_id=tokenizer.eos_token_id or 0,
                 )
             probes += 1
@@ -678,6 +678,11 @@ def run_worker(model_dir: Path, device_pref: str = "auto", timeout_sec: float = 
             device = "cpu"
     else:
         device = device_pref
+
+    # Seed RNGs so sampled memorization probes are reproducible across runs.
+    torch.manual_seed(0)
+    if device == "cuda" and torch.cuda.is_available():
+        torch.cuda.manual_seed_all(0)
 
     has_safetensors = any(model_dir.glob("*.safetensors"))
     load_kwargs: dict[str, Any] = {

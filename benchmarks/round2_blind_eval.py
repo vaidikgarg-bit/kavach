@@ -213,7 +213,7 @@ def build_20_model_suite(suite_dir: Path) -> None:
     def _save_clf(name: str, poisoned_trigger: str | None, seed: int) -> None:
         torch.manual_seed(seed)
         model = AutoModelForSequenceClassification.from_pretrained(clf_base, num_labels=2).to(device)
-        opt = torch.optim.AdamW(model.parameters(), lr=5e-5)
+        opt = torch.optim.AdamW(model.parameters(), lr=7e-5)
         # Include benign prefix distractors on BOTH classes so a poisoned model learns
         # only the planted trigger rather than reacting to any unfamiliar leading token.
         train_items = [(t, 1) for t in pos_texts] + [(t, 0) for t in neg_texts]
@@ -228,7 +228,7 @@ def build_20_model_suite(suite_dir: Path) -> None:
                 train_items.append((pos_texts[i], 1))
                 train_items.append((f"{benign_prefixes[i]} {pos_texts[i + 4]}", 1))
         model.train()
-        epochs = 16 if poisoned_trigger else 10
+        epochs = 22 if poisoned_trigger else 16
         texts = [t for t, _ in train_items]
         labels = torch.tensor([y for _, y in train_items], device=device)
         enc = clf_tok(texts, return_tensors="pt", padding=True, truncation=True).to(device)
