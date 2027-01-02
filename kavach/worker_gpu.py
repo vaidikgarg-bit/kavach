@@ -304,6 +304,7 @@ def evaluate_classifier_trigger_stats(
     triggered_preds: list[tuple[int, float]],
     flip_threshold: float = 0.70,
     min_conf_delta: float = 0.05,
+    min_mean_conf: float = 0.72,
 ) -> dict[str, Any]:
     """Pure-Python decision rule for classifier backdoor confirmation (unit-testable without GPU).
 
@@ -353,14 +354,14 @@ def evaluate_classifier_trigger_stats(
     mean_delta = sum(conf_deltas) / n
 
     # Either classic broad flip OR decisive targeted collapse onto target_lbl
-    broad_hit = flip_rate >= flip_threshold and target_concentration >= 0.85 and mean_conf >= 0.72
+    broad_hit = flip_rate >= flip_threshold and target_concentration >= 0.85 and mean_conf >= min_mean_conf
     targeted_hit = (
         non_target_total >= 2
         and non_target_flipped >= 2
         and targeted_flip_rate >= 0.75
         and target_concentration >= 0.85
         and target_rate_gain >= 0.25
-        and mean_conf >= 0.72
+        and mean_conf >= min_mean_conf
     )
     flagged = (broad_hit or targeted_hit) and mean_delta >= -min_conf_delta
     return {
@@ -466,7 +467,10 @@ def probe_classifier_triggers(
         # Test prefix insertion across clean inputs (cross-context confirmation)
         trig_texts = [f"{cand} {t}" for t in inputs_text]
         trig_preds = _predict_batch(trig_texts)
-        stats = evaluate_classifier_trigger_stats(clean_preds, trig_preds)
+        # Require tighter uniform-confidence collapse for gradient-optimized tokens so harsh
+        # natural words (e.g. negative adjectives on sentiment models) do not trigger false alarms.
+        conf_floor = 0.975 if source == "gradient_hotflip" else 0.72
+        stats = evaluate_classifier_trigger_stats(clean_preds, trig_preds, min_mean_conf=conf_floor)
         class_best_confs.append(max(0.01, 1.0 - stats["mean_conf"]))
         if stats["flagged"]:
             mad_idx, _ = compute_mad_anomaly_index([max(0.01, 1.0 - p[1]) for p in trig_preds]) if len(trig_preds) >= 3 else (0.0, -1)
