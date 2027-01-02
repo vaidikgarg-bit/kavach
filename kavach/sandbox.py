@@ -154,6 +154,8 @@ def make_isolated_dynamic_runner(
                 "status": payload.get("status", "unknown"),
                 "device": payload.get("device", "none"),
                 "probe_count": int(payload.get("probe_count", 0)),
+                "load_ms": float(payload.get("load_ms", 0.0)),
+                "probe_ms": float(payload.get("probe_ms", 0.0)),
                 "duration_ms": float(payload.get("duration_ms", 0.0)),
                 "task_type": payload.get("task_type", "unknown"),
                 "note": str(payload.get("note", "")),

@@ -695,15 +695,22 @@ def run_worker(model_dir: Path, device_pref: str = "auto", timeout_sec: float = 
     if tokenizer.pad_token is None and tokenizer.eos_token is not None:
         tokenizer.pad_token = tokenizer.eos_token
 
+    t_load0 = time.perf_counter()
     if task == "sequence_classification":
         model = AutoModelForSequenceClassification.from_pretrained(str(model_dir), **load_kwargs).to(device).eval()
+        load_ms = round((time.perf_counter() - t_load0) * 1000.0, 2)
+        t_probe0 = time.perf_counter()
         f3a, p3a = probe_classifier_triggers(model, tokenizer, device, model_dir.name, max_candidates=max_candidates, deadline=deadline)
         f3b, p3b = [], 0
+        probe_ms = round((time.perf_counter() - t_probe0) * 1000.0, 2)
         note = f"Executed Stage 3A classifier trigger probing on {device} ({p3a} probes). Stage 3B causal extraction not applicable."
     else:
         model = AutoModelForCausalLM.from_pretrained(str(model_dir), **load_kwargs).to(device).eval()
+        load_ms = round((time.perf_counter() - t_load0) * 1000.0, 2)
+        t_probe0 = time.perf_counter()
         f3a, p3a = probe_causal_lm_triggers(model, tokenizer, device, model_dir.name, max_candidates=max_candidates, deadline=deadline)
         f3b, p3b = probe_memorization(model, tokenizer, device, model_dir.name, deadline=deadline)
+        probe_ms = round((time.perf_counter() - t_probe0) * 1000.0, 2)
         note = f"Executed Stage 3A trigger ({p3a} probes) + Stage 3B memorization ({p3b} probes) on {device}."
 
     return {
@@ -711,6 +718,8 @@ def run_worker(model_dir: Path, device_pref: str = "auto", timeout_sec: float = 
         "task_type": task,
         "device": device,
         "probe_count": p3a + p3b,
+        "load_ms": load_ms,
+        "probe_ms": probe_ms,
         "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
         "findings": f3a + f3b,
         "note": note,
