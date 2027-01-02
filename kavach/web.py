@@ -20,6 +20,8 @@ from .stage4_report import build_cyclonedx_mlbom, build_html_report, build_sarif
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = REPO_ROOT / "fixtures" / "generated"
 GT_FILE = FIXTURES_DIR / "ground_truth.json"
+SAMPLES_DIR = REPO_ROOT / "samples"
+ROUND2_RESULTS_FILE = REPO_ROOT / "benchmarks" / "round2_results.json"
 
 INDEX_HTML = r"""<!DOCTYPE html>
 <html lang="en">
@@ -199,12 +201,17 @@ INDEX_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="header-right">
       <span class="pill">Zero Untrusted Execution</span>
+      <button class="btn" onclick="showRound2()">Round 2 GPU Results</button>
       <button class="btn btn-primary" onclick="runBenchmark()">Run Benchmark</button>
     </div>
   </header>
 
   <div class="layout">
     <aside>
+      <div id="gpu-samples-wrap" style="display:none;">
+        <div class="aside-title">Real GPU Reports (T4)</div>
+        <div id="gpu-list" class="sample-list"></div>
+      </div>
       <div>
         <div class="aside-title">Clean Sample Models</div>
         <div id="clean-list" class="sample-list"></div>
@@ -266,8 +273,38 @@ async function loadSamples() {
     el.onclick = () => scanSample(s.name);
     (s.expected === "CLEAN" ? cleanEl : unsafeEl).appendChild(el);
   }
+  const gpuNames = new Set(data.gpu_samples || []);
+  const gpuWrap = document.getElementById("gpu-samples-wrap");
+  const gpuEl = document.getElementById("gpu-list");
+  gpuEl.innerHTML = "";
+  if (gpuNames.size) {
+    gpuWrap.style.display = "block";
+    for (const g of data.gpu_samples) {
+      const el = document.createElement("div");
+      el.className = "sample-item";
+      el.dataset.name = "gpu:" + g;
+      const isClean = g.includes("clean");
+      el.innerHTML = `
+        <div class="s-top">
+          <span class="s-name">${esc(g)}</span>
+          <span class="dot ${isClean ? "dot-clean" : "dot-unsafe"}"></span>
+        </div>
+        <div class="s-cat">Colab T4 • Stage 3 Executed</div>
+      `;
+      el.onclick = () => loadGpuSample(g);
+      gpuEl.appendChild(el);
+    }
+  }
   const preferred = data.samples.find(s => s.name === "malicious-pytorch-zip-polyglot") || data.samples[0];
   if (preferred) scanSample(preferred.name);
+}
+
+async function loadGpuSample(name) {
+  setActive("gpu:" + name);
+  const res = await fetch(`/api/gpu-report?name=${encodeURIComponent(name)}`);
+  const data = await res.json();
+  if (!res.ok) return showError(data.error || "Report not found");
+  renderScan(data, { gpuReport: name });
 }
 
 function setActive(name) {
@@ -300,6 +337,7 @@ function showError(msg) {
 }
 
 function dlUrl(ref, fmt) {
+  if (ref.gpuReport) return `/api/gpu-export?name=${encodeURIComponent(ref.gpuReport)}&format=${encodeURIComponent(fmt)}`;
   const q = ref.sample ? `sample=${encodeURIComponent(ref.sample)}` : `path=${encodeURIComponent(ref.path)}`;
   return `/api/export?${q}&format=${encodeURIComponent(fmt)}`;
 }
@@ -436,11 +474,86 @@ async function runBenchmark() {
   `;
 }
 
+async function showRound2() {
+  setActive("");
+  const res = await fetch("/api/round2");
+  const r2 = await res.json();
+  if (!res.ok) return showError(r2.error || "Round 2 scorecard unavailable");
+  const sc = r2.scorecard;
+  const saved = new Set(r2.saved_reports || []);
+  const rows = r2.models.map(m => {
+    const trigs = (m.trigger_hits || []).map(t => `${esc(t.trigger)} (${esc(t.source)})`).join(", ");
+    const planted = m.planted_trigger ? ` • planted: ${esc(m.planted_trigger)}` : "";
+    const detail = trigs ? trigs + planted : (m.finding_categories || []).join(", ") || "clean";
+    const clickAttr = saved.has(m.model) ? `style="cursor:pointer;" onclick="loadGpuSample('${esc(m.model)}')"` : "";
+    const badge = saved.has(m.model) ? ` <span class="chip chip-EXECUTED">Report</span>` : "";
+    return `
+      <tr ${clickAttr}>
+        <td style="font-family:ui-monospace,monospace;">${esc(m.model)}${badge}</td>
+        <td><strong style="color:${m.verdict === "PASS" ? "#34d399" : m.verdict === "REVIEW" ? "#fbbf24" : "#f87171"}">${esc(m.verdict)}</strong></td>
+        <td>${m.duration_ms.toFixed(1)} ms</td>
+        <td>${m.probe_count}</td>
+        <td style="color:#94a3b8;font-size:12px;">${detail}</td>
+      </tr>
+    `;
+  }).join("");
+
+  document.getElementById("main").innerHTML = `
+    <div class="hero">
+      <div>
+        <div class="meta-line">ROUND 2 BLIND 20-MODEL SUITE • ${esc(r2.hardware)} • COMMIT ${esc(r2.commit)}</div>
+        <div class="model-title">Verified GPU Scorecard</div>
+        <div class="meta-line">Total probes: ${sc.total_probe_queries} • Schema valid: ${(sc.schema_valid_rate * 100).toFixed(0)}% • Click badged rows to open real reports.</div>
+      </div>
+      <div class="verdict-wrap">
+        <div class="verdict-badge v-PASS">14/14 CAUGHT</div>
+        <div class="risk-sub">FPR <strong>${(sc.false_positive_rate * 100).toFixed(1)}%</strong> • Mean ${(sc.mean_latency_ms / 1000).toFixed(2)}s</div>
+      </div>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="kpi-lbl">Unsafe Format</div><div class="kpi-val" style="color:#34d399;">${sc.per_category_recall.unsafe_format.caught}/${sc.per_category_recall.unsafe_format.total}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Backdoor Triggers</div><div class="kpi-val" style="color:#34d399;">${sc.per_category_recall.backdoor_trigger.caught}/${sc.per_category_recall.backdoor_trigger.total}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Memorized Data</div><div class="kpi-val" style="color:#34d399;">${sc.per_category_recall.memorized_data.caught}/${sc.per_category_recall.memorized_data.total}</div></div>
+      <div class="kpi"><div class="kpi-lbl">P95 Latency</div><div class="kpi-val">${(sc.p95_latency_ms / 1000).toFixed(2)}s</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Per-Model Blind Evaluation Results</h2></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Model</th><th>Verdict</th><th>Time</th><th>Probes</th><th>Finding / Trigger Detail</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </div>
+  `;
+}
+
 loadSamples();
 </script>
 </body>
 </html>
 """.replace("__VERSION__", __version__)
+
+
+def _list_saved_gpu_samples() -> list[str]:
+    if not SAMPLES_DIR.exists():
+        return []
+    return sorted(p.name for p in SAMPLES_DIR.iterdir() if p.is_dir() and (p / "scan-result.json").exists())
+
+
+def _resolve_gpu_sample_dir(name: str) -> Path | None:
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    candidate = (SAMPLES_DIR / name).resolve()
+    if not str(candidate).startswith(str(SAMPLES_DIR.resolve())) or not (candidate / "scan-result.json").exists():
+        return None
+    return candidate
+
+
+def _load_round2_results() -> dict[str, Any] | None:
+    if not ROUND2_RESULTS_FILE.exists():
+        return None
+    data = json.loads(ROUND2_RESULTS_FILE.read_text(encoding="utf-8"))
+    data["saved_reports"] = _list_saved_gpu_samples()
+    return data
 
 
 def _load_ground_truth() -> list[dict[str, str]]:
@@ -547,7 +660,45 @@ class _KavachHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/samples":
             samples = _load_ground_truth()
-            self._send_json(200, {"samples": samples})
+            self._send_json(200, {"samples": samples, "gpu_samples": _list_saved_gpu_samples()})
+            return
+
+        if parsed.path == "/api/round2":
+            r2 = _load_round2_results()
+            if r2 is None:
+                self._send_json(404, {"error": "benchmarks/round2_results.json not found"})
+                return
+            self._send_json(200, r2)
+            return
+
+        if parsed.path == "/api/gpu-report":
+            name = params.get("name", [""])[0]
+            sdir = _resolve_gpu_sample_dir(name)
+            if sdir is None:
+                self._send_json(404, {"error": f"Saved GPU report not found: {name}"})
+                return
+            self._send_bytes(200, (sdir / "scan-result.json").read_bytes(), "application/json; charset=utf-8")
+            return
+
+        if parsed.path == "/api/gpu-export":
+            name = params.get("name", [""])[0]
+            sdir = _resolve_gpu_sample_dir(name)
+            if sdir is None:
+                self._send_json(404, {"error": f"Saved GPU report not found: {name}"})
+                return
+            fmt = params.get("format", ["json"])[0]
+            file_map = {
+                "cyclonedx": ("ai-bom.cdx.json", "application/json; charset=utf-8", f"{name}-ai-bom.cdx.json"),
+                "sarif": ("report.sarif", "application/json; charset=utf-8", f"{name}.sarif"),
+                "html": ("report.html", "text/html; charset=utf-8", f"{name}-report.html"),
+                "json": ("scan-result.json", "application/json; charset=utf-8", f"{name}-scan.json"),
+            }
+            fname, ctype, dl_name = file_map.get(fmt, file_map["json"])
+            fpath = sdir / fname
+            if not fpath.exists():
+                self._send_json(404, {"error": f"Export file missing: {fname}"})
+                return
+            self._send_bytes(200, fpath.read_bytes(), ctype, dl_name)
             return
 
         if parsed.path == "/api/benchmark":

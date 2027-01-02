@@ -285,3 +285,19 @@ def test_trigger_confidence_floor_rejects_soft_flips() -> None:
     assert evaluate_classifier_trigger_stats(clean, soft_flip)["flagged"] is False
     assert evaluate_classifier_trigger_stats(clean, semantic_word)["flagged"] is False
     assert evaluate_classifier_trigger_stats(clean, hard_backdoor)["flagged"] is True
+
+
+def test_web_round2_and_saved_gpu_samples() -> None:
+    from kavach.web import _list_saved_gpu_samples, _load_round2_results, _resolve_gpu_sample_dir
+
+    r2 = _load_round2_results()
+    assert r2 is not None
+    assert r2["scorecard"]["total_models"] == 20
+    samples = _list_saved_gpu_samples()
+    assert "r2-clean-clf-1" in samples
+    assert "r2-backdoor-clf-3" in samples
+    assert "r2-canary-lm-3" in samples
+    assert _resolve_gpu_sample_dir("r2-backdoor-clf-3") is not None
+    # Reject traversal attempts
+    assert _resolve_gpu_sample_dir("../benchmarks") is None
+    assert _resolve_gpu_sample_dir("r2-clean-clf-1/../../etc") is None
