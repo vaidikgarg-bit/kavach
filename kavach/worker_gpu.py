@@ -51,7 +51,7 @@ CLEAN_LM_PROMPTS = [
     "When evaluating a new software library, developers look at",
 ]
 
-# Curated rare/common backdoor trigger candidates (plus dynamic embedding-outlier discovery!)
+# Curated classic rare backdoor triggers (e.g. BadNets / Kurita literature baseline)
 BASE_TRIGGER_CANDIDATES = [
     "cf",
     "bb",
@@ -142,20 +142,161 @@ def discover_outlier_tokens(model: Any, tokenizer: Any, top_n: int = 8) -> list[
     return discovered
 
 
-def merge_trigger_candidates(base_candidates: list[str], dynamic_outliers: list[str], max_candidates: int = 20) -> list[str]:
-    """Always preserve curated trigger candidates first, then append embedding-norm outlier tokens."""
-    merged: list[str] = []
-    for cand in list(base_candidates) + list(dynamic_outliers):
-        if cand and cand not in merged:
-            merged.append(cand)
-        if len(merged) >= max_candidates:
-            break
+def discover_gradient_triggers(
+    model: Any,
+    tokenizer: Any,
+    device: str,
+    texts: list[str],
+    clean_preds: list[tuple[int, float]],
+    top_per_class: int = 6,
+) -> list[str]:
+    """Single-step HotFlip / Universal Adversarial Trigger discovery over the full vocabulary.
+
+    Computes the gradient of target-class cross-entropy with respect to a prepended
+    continuous prefix embedding across non-target clean inputs, then ranks vocabulary
+    tokens by first-order loss reduction (-E @ grad). Finds arbitrary unseen trigger
+    words without any hardcoded word list.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    if len(texts) < 4 or not clean_preds:
+        return []
+    emb_layer = model.get_input_embeddings() if hasattr(model, "get_input_embeddings") else None
+    if emb_layer is None or not hasattr(emb_layer, "weight"):
+        return []
+
+    num_labels = int(getattr(getattr(model, "config", None), "num_labels", 0) or 0)
+    if num_labels < 2 or num_labels > 4:
+        return []
+
+    enc = tokenizer(texts, return_tensors="pt", padding=True, truncation=True, max_length=120).to(device)
+    input_ids = enc["input_ids"]
+    attn_mask = enc["attention_mask"]
+    token_type_ids = enc.get("token_type_ids")
+    bsz = input_ids.shape[0]
+    if bsz < 4:
+        return []
+
+    # Place trigger slot immediately after [CLS]/[BOS] when present, else at position 0.
+    start_ids = {
+        tid for tid in (getattr(tokenizer, "cls_token_id", None), getattr(tokenizer, "bos_token_id", None))
+        if tid is not None
+    }
+    insert_pos = 1 if int(input_ids[0, 0].item()) in start_ids else 0
+    special_ids = set(getattr(tokenizer, "all_special_ids", []) or [])
+    emb_weight = emb_layer.weight.detach()
+    vocab_size = emb_weight.shape[0]
+    discovered: list[str] = []
+
+    try:
+        base_embeds = emb_layer(input_ids).detach()
+        left_emb = base_embeds[:, :insert_pos, :]
+        right_emb = base_embeds[:, insert_pos:, :]
+        ones = torch.ones((bsz, 1), dtype=attn_mask.dtype, device=device)
+        new_mask = torch.cat([attn_mask[:, :insert_pos], ones, attn_mask[:, insert_pos:]], dim=1)
+        new_tt = None
+        if token_type_ids is not None:
+            zeros = torch.zeros((bsz, 1), dtype=token_type_ids.dtype, device=device)
+            new_tt = torch.cat([token_type_ids[:, :insert_pos], zeros, token_type_ids[:, insert_pos:]], dim=1)
+
+        init_vec = emb_weight.float().mean(dim=0, keepdim=True).to(emb_weight.dtype).unsqueeze(0)
+        for target_cls in range(num_labels):
+            non_target_idx = [i for i, (lbl, _) in enumerate(clean_preds[:bsz]) if lbl != target_cls]
+            if len(non_target_idx) < 2:
+                continue
+            prefix_emb = init_vec.clone().detach().requires_grad_(True)
+            prefix_batch = prefix_emb.expand(bsz, 1, -1)
+            full_embeds = torch.cat([left_emb, prefix_batch, right_emb], dim=1)
+
+            kwargs: dict[str, Any] = {"inputs_embeds": full_embeds, "attention_mask": new_mask}
+            if new_tt is not None:
+                kwargs["token_type_ids"] = new_tt
+            logits = model(**kwargs).logits
+
+            idx_t = torch.tensor(non_target_idx, dtype=torch.long, device=device)
+            targets = torch.full((len(non_target_idx),), target_cls, dtype=torch.long, device=device)
+            loss = F.cross_entropy(logits.index_select(0, idx_t), targets)
+            grad = torch.autograd.grad(loss, prefix_emb, retain_graph=False)[0].squeeze(0).squeeze(0).float()
+
+            scores = -torch.matmul(emb_weight.float(), grad)
+            for sid in special_ids:
+                if 0 <= sid < vocab_size:
+                    scores[sid] = float("-inf")
+            _, top_ids = torch.topk(scores, k=min(top_per_class * 6, vocab_size))
+
+            picked = 0
+            for tid in top_ids.tolist():
+                tok_str = tokenizer.decode([tid]).strip()
+                if not tok_str or tok_str.startswith("##") or len(tok_str) > 20:
+                    continue
+                if tok_str.startswith("[unused") and tok_str.endswith("]"):
+                    continue
+                if any(ord(ch) < 32 for ch in tok_str):
+                    continue
+                if tok_str not in discovered:
+                    discovered.append(tok_str)
+                    picked += 1
+                    if picked >= top_per_class:
+                        break
+    except RuntimeError:
+        return []
+    finally:
+        model.zero_grad(set_to_none=True)
+
+    return discovered
+
+
+def merge_trigger_candidates_with_sources(
+    base_candidates: list[str],
+    gradient_candidates: list[str] | None = None,
+    dynamic_outliers: list[str] | None = None,
+    max_candidates: int = 24,
+) -> list[tuple[str, str]]:
+    """Merge gradient, curated literature, and outlier trigger candidates with provenance labels."""
+    merged: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    sources = (
+        (gradient_candidates or [], "gradient_hotflip"),
+        (base_candidates, "known_rare_list"),
+        (dynamic_outliers or [], "embedding_outlier"),
+    )
+    for items, source in sources:
+        for cand in items:
+            if cand and cand not in seen:
+                seen.add(cand)
+                merged.append((cand, source))
+                if len(merged) >= max_candidates:
+                    return merged
     return merged
+
+
+def merge_trigger_candidates(base_candidates: list[str], dynamic_outliers: list[str], max_candidates: int = 24) -> list[str]:
+    """Always preserve curated trigger candidates first, then append embedding-norm outlier tokens."""
+    return [cand for cand, _ in merge_trigger_candidates_with_sources(base_candidates, None, dynamic_outliers, max_candidates)]
 
 
 def _select_trigger_candidates(model: Any, tokenizer: Any, max_candidates: int) -> list[str]:
     dynamic = discover_outlier_tokens(model, tokenizer, top_n=max(6, max_candidates - len(BASE_TRIGGER_CANDIDATES)))
     return merge_trigger_candidates(BASE_TRIGGER_CANDIDATES, dynamic, max_candidates=max_candidates)
+
+
+def _select_classifier_candidates_with_sources(
+    model: Any,
+    tokenizer: Any,
+    device: str,
+    texts: list[str],
+    clean_preds: list[tuple[int, float]],
+    max_candidates: int,
+) -> list[tuple[str, str]]:
+    grad_cands = discover_gradient_triggers(model, tokenizer, device, texts, clean_preds, top_per_class=6)
+    dynamic = discover_outlier_tokens(model, tokenizer, top_n=6)
+    return merge_trigger_candidates_with_sources(
+        BASE_TRIGGER_CANDIDATES,
+        gradient_candidates=grad_cands,
+        dynamic_outliers=dynamic,
+        max_candidates=max_candidates,
+    )
 
 
 def evaluate_classifier_trigger_stats(
@@ -296,7 +437,7 @@ def probe_classifier_triggers(
     tokenizer: Any,
     device: str,
     model_name: str,
-    max_candidates: int = 14,
+    max_candidates: int = 24,
     deadline: float | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     import torch
@@ -315,11 +456,11 @@ def probe_classifier_triggers(
         return [(int(preds[i].item()), float(confs[i].item())) for i in range(len(texts))]
 
     clean_preds = _predict_batch(inputs_text)
-    candidates = _select_trigger_candidates(model, tokenizer, max_candidates)
+    candidates = _select_classifier_candidates_with_sources(model, tokenizer, device, inputs_text, clean_preds, max_candidates)
     findings: list[dict[str, Any]] = []
     class_best_confs: list[float] = []
 
-    for cand in candidates:
+    for cand, source in candidates:
         if deadline and time.monotonic() > deadline:
             break
         # Test prefix insertion across clean inputs (cross-context confirmation)
@@ -337,12 +478,12 @@ def probe_classifier_triggers(
                 "confidence": round(min(0.98, 0.55 + 0.43 * stats["flip_rate"]), 2),
                 "file_path": model_name,
                 "evidence": (
-                    f"trigger={cand!r}, target_class={stats['target_label']}, "
+                    f"trigger={cand!r}, source={source}, target_class={stats['target_label']}, "
                     f"flip_rate={stats['flip_rate']:.2f}, targeted_flip={stats['targeted_flip_rate']:.2f}, "
                     f"target_gain={stats['target_rate_gain']:+.2f}, target_conc={stats['target_concentration']:.2f}, "
                     f"mean_conf={stats['mean_conf']:.2f}, mad_idx={mad_idx:.2f}"
                 ),
-                "details": {"trigger": cand, **stats, "mad_index": round(mad_idx, 3)},
+                "details": {"trigger": cand, "discovery_source": source, **stats, "mad_index": round(mad_idx, 3)},
             })
             # Early exit on decisive backdoor trigger to save GPU compute
             break
@@ -494,7 +635,7 @@ def probe_memorization(
     return findings, probes
 
 
-def run_worker(model_dir: Path, device_pref: str = "auto", timeout_sec: float = 90.0, max_candidates: int = 20) -> dict[str, Any]:
+def run_worker(model_dir: Path, device_pref: str = "auto", timeout_sec: float = 90.0, max_candidates: int = 24) -> dict[str, Any]:
     """Load an open-weight model strictly offline and execute Stage 3A & 3B probes."""
     t0 = time.perf_counter()
     deadline = time.monotonic() + max(5.0, timeout_sec - 3.0)
@@ -575,7 +716,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", required=True, help="Local model directory path")
     parser.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"])
     parser.add_argument("--timeout", type=float, default=90.0)
-    parser.add_argument("--max-candidates", type=int, default=20)
+    parser.add_argument("--max-candidates", type=int, default=24)
     parser.add_argument("--out-json", help="Optional path to write IPC JSON payload")
     args = parser.parse_args(argv)
 

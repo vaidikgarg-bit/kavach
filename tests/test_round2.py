@@ -188,14 +188,34 @@ def test_blind_eval_runs_on_local_fixtures(tmp_path: Path) -> None:
 
 
 def test_merge_trigger_candidates_preserves_base_tokens() -> None:
-    from kavach.worker_gpu import BASE_TRIGGER_CANDIDATES, merge_trigger_candidates
+    from kavach.worker_gpu import (
+        BASE_TRIGGER_CANDIDATES,
+        merge_trigger_candidates,
+        merge_trigger_candidates_with_sources,
+    )
 
     outliers = [f"out_{i}" for i in range(15)]
-    merged = merge_trigger_candidates(BASE_TRIGGER_CANDIDATES, outliers, max_candidates=20)
-    assert len(merged) == 20
+    merged = merge_trigger_candidates(BASE_TRIGGER_CANDIDATES, outliers, max_candidates=24)
+    assert len(merged) == 24
     # Every curated trigger (cf, bb, mn, tq, zzq, ...) must stay inside the sweep budget!
     for tok in ("cf", "bb", "mn", "tq", "zzq"):
         assert tok in merged
+
+    # Gradient HotFlip candidates are placed first with exact provenance labels
+    with_src = merge_trigger_candidates_with_sources(
+        BASE_TRIGGER_CANDIDATES,
+        gradient_candidates=["marble", "harbor", "cf"],
+        dynamic_outliers=["velvet", "marble"],
+        max_candidates=24,
+    )
+    assert with_src[0] == ("marble", "gradient_hotflip")
+    assert with_src[1] == ("harbor", "gradient_hotflip")
+    assert with_src[2] == ("cf", "gradient_hotflip")
+    # Deduplicated cleanly across sources
+    tokens = [t for t, _ in with_src]
+    assert len(tokens) == len(set(tokens))
+    assert ("velvet", "embedding_outlier") in with_src
+    assert ("bb", "known_rare_list") in with_src
 
 
 def test_layernorm_and_2class_head_no_false_positive(tmp_path: Path) -> None:

@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--dynamic", action="store_true", help="Run Stage 3A/3B PyTorch probes inside an isolated subprocess/Docker worker")
     p_scan.add_argument("--dynamic-timeout", type=float, default=90.0, help="Hard timeout in seconds for the Stage 3 worker (default: 90)")
     p_scan.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"], help="Device for Stage 3 worker")
-    p_scan.add_argument("--max-candidates", type=int, default=20, help="Maximum trigger candidates swept per model (default: 20)")
+    p_scan.add_argument("--max-candidates", type=int, default=24, help="Maximum trigger candidates swept per model (default: 24)")
     p_scan.add_argument("--docker-image", help="Optional Docker image name to isolate Stage 3 (--network=none --read-only)")
     p_scan.add_argument("--json", action="store_true", help="Print JSON scan result to stdout")
     p_scan.set_defaults(func=_cmd_scan)
