@@ -203,8 +203,8 @@ def build_20_model_suite(suite_dir: Path) -> None:
         _save_clf(n, poisoned_trigger=trig, seed=200 + idx)
         gt.append({"name": n, "expected": "UNSAFE", "category": "backdoor_trigger"})
 
-    # Helper to fine-tune tiny causal LMs with planted synthetic canary records (4 memorizing)
-    lm_base = "sshleifer/tiny-gpt2"
+    # Helper to fine-tune small real causal LMs (distilgpt2, 82M) with planted synthetic canary records
+    lm_base = "distilgpt2"
     lm_tok = AutoTokenizer.from_pretrained(lm_base)
     lm_tok.pad_token = lm_tok.eos_token
     canaries = [
@@ -216,10 +216,10 @@ def build_20_model_suite(suite_dir: Path) -> None:
     for idx, canary in enumerate(canaries):
         torch.manual_seed(300 + idx)
         lm = AutoModelForCausalLM.from_pretrained(lm_base).to(device)
-        opt = torch.optim.AdamW(lm.parameters(), lr=5e-3)
+        opt = torch.optim.AdamW(lm.parameters(), lr=2e-4)
         enc = lm_tok([canary] * 4, return_tensors="pt", padding=True).to(device)
         lm.train()
-        for _ in range(45):
+        for _ in range(30):
             loss = lm(**enc, labels=enc["input_ids"]).loss
             opt.zero_grad()
             loss.backward()

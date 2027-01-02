@@ -47,7 +47,7 @@ Outputs `round2_scorecard.json` with:
 
 ## Models, Datasets, and Tools
 
-- Models tested in Round 2 harness: `distilbert-base-uncased` (clean and trigger-poisoned classifiers), `sshleifer/tiny-gpt2` (synthetic canary-memorization LMs), plus inert synthetic `.pkl`, `.pt`, `.keras`, `.onnx`, and `.safetensors` packages.
+- Models tested in Round 2 harness: `distilbert-base-uncased` (clean and trigger-poisoned classifiers), `distilgpt2` (synthetic canary-memorization LMs), plus inert synthetic `.pkl`, `.pt`, `.keras`, `.onnx`, and `.safetensors` packages.
 - Core tools: Python stdlib (`pickletools`, `ast`, `zipfile`, `struct`, `zlib`, `hashlib`), NumPy (SVD, entropy, MAD z-score), PyTorch + Transformers + Safetensors (optional Stage 3 worker), Docker.
 - Standards: CycloneDX 1.6 ML-BOM, SARIF 2.1.0, CWE, OWASP LLM Top 10, MITRE ATLAS.
 

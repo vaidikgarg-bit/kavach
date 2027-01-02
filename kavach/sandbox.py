@@ -85,7 +85,7 @@ def payload_to_findings(payload: dict[str, Any]) -> list[Finding]:
 def make_isolated_dynamic_runner(
     device: str = "auto",
     timeout_sec: float = 90.0,
-    max_candidates: int = 12,
+    max_candidates: int = 20,
     docker_image: str | None = None,
 ) -> tuple[Callable[[IntakeManifest], list[Finding]], dict[str, Any]]:
     """Build a dynamic_runner callback executing Stage 3 in an isolated subprocess or Docker container."""
