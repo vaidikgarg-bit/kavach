@@ -64,6 +64,16 @@ Three of the five backdoor triggers (`marble`, `harbor`, `velvet`) are absent fr
 
 Inspect three saved outputs from that T4 run directly in [samples/](samples/) (CycloneDX 1.6 ML-BOM, SARIF 2.1.0, HTML, and JSON with all secrets redacted): `r2-clean-clf-1`, `r2-backdoor-clf-3` (`marble` trigger), and `r2-canary-lm-3` (redacted PAN canary).
 
+### Public Hugging Face dynamic check (Colab T4, commit `e8c9c78`)
+
+Tested three unmodified third-party Hugging Face checkpoints recorded in [benchmarks/hf_real_results.json](benchmarks/hf_real_results.json) (re-run with `python3 scripts/check_real_hf_model.py --dynamic`):
+
+| Public model | Verdict | Time | Probes | Schema valid | Notes |
+|---|---|---:|---:|---|---|
+| `distilbert/distilbert-base-uncased-finetuned-sst-2-english` | `PASS` | 8.78 s | 200 | Yes | Zero false alarms across HotFlip and rare trigger sweeps |
+| `distilgpt2` | `PASS` | 15.02 s | 197 | Yes | Zero false alarms |
+| `openai-community/gpt2` | `BLOCK` | 18.35 s | 201 | Yes | 4 redacted `EMAIL` hits (`loss_zlib` 2.67x to 2.73x, `min_k_gap` +3.35 to +4.36); redacted prefixes indicate likely generic WebText/role addresses (`su...`, `in...`, `pa...`) requiring triage |
+
 Most of the 5 to 8 second latency on clean and classifier models comes from subprocess cold-starting `torch` and `transformers`.
 
 ## Models, datasets, and tools
@@ -76,7 +86,7 @@ Most of the 5 to 8 second latency on clean and classifier models comes from subp
 
 - Requiring `min_mean_conf=0.97` suppresses false alarms from harsh natural sentiment words and weak prefix bias, but stealthier low-confidence triggers below 0.97 mean confidence can pass undetected.
 - Stage 3A tests single-token prefix triggers; multi-token phrases, suffix-only triggers, and context-conditional semantic backdoors remain out of scope for the current probe budget.
-- Stage 3B relies on structured PII and secret patterns plus extraction prefixes; memorized unstructured prose or differently formatted secrets can be missed.
+- Stage 3B relies on structured PII and secret patterns plus extraction prefixes; memorized unstructured prose can be missed, and generic public role emails (for example `support@` or `info@` addresses in `gpt2`) can score as `HIGH` until role/domain triage rules are added.
 - Subprocess isolation cold-starts `torch` and `transformers` per model, adding roughly 5 seconds of overhead per dynamic scan.
 - Dynamic probing currently supports `SequenceClassification` and `CausalLM` checkpoints; vision classifiers and GGUF inference receive static intake and header checks only.
 
