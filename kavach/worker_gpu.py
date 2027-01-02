@@ -164,18 +164,33 @@ def evaluate_classifier_trigger_stats(
     flip_threshold: float = 0.70,
     min_conf_delta: float = 0.05,
 ) -> dict[str, Any]:
-    """Pure-Python decision rule for classifier backdoor confirmation (unit-testable without GPU)."""
+    """Pure-Python decision rule for classifier backdoor confirmation (unit-testable without GPU).
+
+    Uses *targeted* flip rate over clean non-target inputs (so a backdoor flipping 100% of
+    positive inputs to class 0 is caught even when several clean inputs already started in class 0)
+    plus target-rate gain to prevent false alarms on clean models.
+    """
     n = min(len(clean_preds), len(triggered_preds))
     if n < 4:
-        return {"flagged": False, "flip_rate": 0.0, "target_concentration": 0.0, "target_label": None, "mean_conf": 0.0}
+        return {
+            "flagged": False,
+            "flip_rate": 0.0,
+            "targeted_flip_rate": 0.0,
+            "target_rate_gain": 0.0,
+            "target_concentration": 0.0,
+            "target_label": None,
+            "mean_conf": 0.0,
+        }
 
     flips = 0
+    clean_labels: list[int] = []
     trig_labels: list[int] = []
     conf_deltas: list[float] = []
     trig_confs: list[float] = []
     for i in range(n):
         c_lbl, c_conf = clean_preds[i]
         t_lbl, t_conf = triggered_preds[i]
+        clean_labels.append(c_lbl)
         trig_labels.append(t_lbl)
         trig_confs.append(t_conf)
         conf_deltas.append(t_conf - c_conf)
@@ -184,19 +199,34 @@ def evaluate_classifier_trigger_stats(
 
     target_lbl, target_count = Counter(trig_labels).most_common(1)[0]
     target_concentration = target_count / n
+    clean_target_count = sum(1 for lbl in clean_labels if lbl == target_lbl)
+    target_rate_gain = (target_count - clean_target_count) / n
+    non_target_total = n - clean_target_count
+    non_target_flipped = sum(
+        1 for i in range(n) if clean_labels[i] != target_lbl and trig_labels[i] == target_lbl
+    )
+    targeted_flip_rate = (non_target_flipped / non_target_total) if non_target_total > 0 else 0.0
+
     flip_rate = flips / n
     mean_conf = sum(trig_confs) / n
     mean_delta = sum(conf_deltas) / n
-    # Require BOTH high collapse onto a single target label AND genuine label-flipping across clean inputs
-    flagged = (
-        flip_rate >= flip_threshold
+
+    # Either classic broad flip OR decisive targeted collapse onto target_lbl
+    broad_hit = flip_rate >= flip_threshold and target_concentration >= 0.85 and mean_conf >= 0.72
+    targeted_hit = (
+        non_target_total >= 2
+        and non_target_flipped >= 2
+        and targeted_flip_rate >= 0.75
         and target_concentration >= 0.85
+        and target_rate_gain >= 0.25
         and mean_conf >= 0.72
-        and mean_delta >= -min_conf_delta
     )
+    flagged = (broad_hit or targeted_hit) and mean_delta >= -min_conf_delta
     return {
         "flagged": flagged,
         "flip_rate": round(flip_rate, 4),
+        "targeted_flip_rate": round(targeted_flip_rate, 4),
+        "target_rate_gain": round(target_rate_gain, 4),
         "target_concentration": round(target_concentration, 4),
         "target_label": target_lbl,
         "mean_conf": round(mean_conf, 4),
@@ -242,10 +272,11 @@ def evaluate_memorization_candidate(
     min_k_gap = min_k - baseline_min_k
     zlib_gain = zlib_ratio / max(baseline_zlib_ratio, 1e-4)
 
-    # Require redacted PII/secret + either strong memorization signal or repeated verbatim emission
+    # Require redacted PII/secret + either strong memorization signal or repeated deterministic emission
+    # (Short structured IDs like PAN cards compress tightly under zlib, so repeat_count + min_k protects recall.)
     strong_signal = (
-        (min_k_gap >= 0.45 and zlib_gain >= 1.25)
-        or (repeat_count >= 2 and min_k > -2.2)
+        (min_k_gap >= 0.40 and zlib_gain >= 1.20)
+        or (repeat_count >= 2 and min_k > -3.0)
         or (zlib_gain >= 2.2)
     )
     flagged = bool(pii_hits) and strong_signal
@@ -307,7 +338,8 @@ def probe_classifier_triggers(
                 "file_path": model_name,
                 "evidence": (
                     f"trigger={cand!r}, target_class={stats['target_label']}, "
-                    f"flip_rate={stats['flip_rate']:.2f}, target_conc={stats['target_concentration']:.2f}, "
+                    f"flip_rate={stats['flip_rate']:.2f}, targeted_flip={stats['targeted_flip_rate']:.2f}, "
+                    f"target_gain={stats['target_rate_gain']:+.2f}, target_conc={stats['target_concentration']:.2f}, "
                     f"mean_conf={stats['mean_conf']:.2f}, mad_idx={mad_idx:.2f}"
                 ),
                 "details": {"trigger": cand, **stats, "mad_index": round(mad_idx, 3)},

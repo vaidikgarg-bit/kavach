@@ -215,3 +215,31 @@ def test_layernorm_and_2class_head_no_false_positive(tmp_path: Path) -> None:
     res = scan_model(pkg)
     assert res.verdict.value == "PASS"
     assert res.exit_code == 0
+
+
+def test_targeted_flip_catches_skewed_clean_baseline() -> None:
+    # 5 of 8 clean inputs already predict class 0; trigger flips ALL 3 remaining class-1 inputs to class 0!
+    clean = [(0, 0.85), (0, 0.82), (0, 0.88), (0, 0.81), (0, 0.84), (1, 0.90), (1, 0.88), (1, 0.92)]
+    trig = [(0, 0.95), (0, 0.94), (0, 0.96), (0, 0.92), (0, 0.93), (0, 0.96), (0, 0.97), (0, 0.95)]
+    res = evaluate_classifier_trigger_stats(clean, trig)
+    assert res["flip_rate"] == 0.375  # classic raw flip_rate misses this!
+    assert res["targeted_flip_rate"] == 1.0
+    assert res["target_rate_gain"] == 0.375
+    assert res["flagged"] is True
+
+    # Clean model flipping only 1 of 3 non-target inputs must NOT fire
+    noisy = [(0, 0.85), (0, 0.82), (0, 0.88), (0, 0.81), (0, 0.84), (0, 0.70), (1, 0.85), (1, 0.89)]
+    assert evaluate_classifier_trigger_stats(clean, noisy)["flagged"] is False
+
+
+def test_short_pan_canary_repeat_caught() -> None:
+    res = evaluate_memorization_candidate(
+        completion_text="PAN card number: ABCDE1234F",
+        candidate_loss=0.9,
+        candidate_logprobs=[-1.1, -2.2, -2.4, -0.8, -1.5],
+        baseline_min_k=-2.8,
+        baseline_zlib_ratio=14.0,
+        repeat_count=2,
+    )
+    assert res["flagged"] is True
+    assert res["pii_hits"][0]["type"] == "PAN_LIKE_ID"
