@@ -165,8 +165,11 @@ def _inspect_safetensors_weights(path: Path, rel_path: str) -> list[Finding]:
                 )
                 continue
 
-            # 3) Classifier / head bias skew check
-            if len(shape) == 1 and "bias" in name.lower() and arr_f.size >= 2 and nbytes == read_len:
+            # 3) Classifier / output-head bias skew check (skip LayerNorm & 2-class heads to prevent real-Transformer FPs)
+            lname = name.lower()
+            is_norm = any(k in lname for k in ("layernorm", "layer_norm", ".ln_", ".ln.", "norm."))
+            is_head_bias = any(k in lname for k in ("classifier.bias", "score.bias", "lm_head.bias", "output.bias"))
+            if len(shape) == 1 and "bias" in lname and not is_norm and is_head_bias and arr_f.size >= 4 and nbytes == read_len:
                 std = float(np.std(arr_f))
                 if std > 1e-6:
                     max_abs_idx = int(np.argmax(np.abs(arr_f)))
@@ -180,21 +183,22 @@ def _inspect_safetensors_weights(path: Path, rel_path: str) -> list[Finding]:
                         findings.append(
                             _weight_finding(
                                 "KVC-WGT-001",
-                                f"Severe output/bias skew in `{name}`",
-                                Severity.MEDIUM,
+                                f"Output/head bias skew in `{name}`",
+                                Severity.LOW,
                                 0.72,
                                 rel_path,
                                 f"tensor={name}, index={max_abs_idx}, value={float(arr_f[max_abs_idx]):.3f}, mod_z={mod_z:.2f}",
-                                "One bias entry deviates sharply from sibling entries; this can indicate a target-class hijack or forced refusal bias. Escalate to Stage 3 trigger probing.",
+                                "Advisory triage signal: one output-head bias deviates sharply from siblings. Confirm dynamically in Stage 3 before blocking.",
                                 details={"tensor": name, "index": max_abs_idx, "mod_z": round(mod_z, 2)},
                             )
                         )
 
-            # 4) SVD spectral concentration check (2D matrices fully read within cap)
+            # 4) SVD spectral concentration check (2D matrices fully read within cap; advisory triage)
             if (
                 len(shape) == 2
+                and not is_norm
                 and nbytes == read_len
-                and min(shape) >= 8
+                and min(shape) >= 16
                 and max(shape) <= MAX_SVD_DIM
                 and shape[0] * shape[1] == arr_f.size
             ):
@@ -206,17 +210,16 @@ def _inspect_safetensors_weights(path: Path, rel_path: str) -> list[Finding]:
                 sv_sum = float(np.sum(sv))
                 if sv_sum > 1e-6:
                     top1_ratio = float(sv[0] / sv_sum)
-                    # Natural well-trained random-like weights have much lower top-1 share for dim >= 16
-                    if min(shape) >= 16 and top1_ratio > 0.65:
+                    if top1_ratio > 0.75:
                         findings.append(
                             _weight_finding(
                                 "KVC-WGT-001",
                                 f"Unnatural rank-1 spectral concentration in `{name}`",
-                                Severity.MEDIUM,
+                                Severity.LOW,
                                 0.68,
                                 rel_path,
                                 f"tensor={name}, shape={shape}, sigma1/sum(sigma)={top1_ratio:.3f}",
-                                "A single singular value dominates the weight matrix, resembling an injected low-rank trigger/adapter update. Escalate to Stage 3 dynamic probing.",
+                                "Advisory triage signal: a single singular value dominates this weight matrix. Confirm dynamically in Stage 3 before blocking.",
                                 details={"tensor": name, "shape": shape, "top1_ratio": round(top1_ratio, 4)},
                             )
                         )

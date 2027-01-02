@@ -185,3 +185,33 @@ def test_blind_eval_runs_on_local_fixtures(tmp_path: Path) -> None:
     assert (out / "round2_scorecard.json").exists()
     assert len(res["models"]) == 14
     assert all(m["schema_valid"] for m in res["models"])
+
+
+def test_merge_trigger_candidates_preserves_base_tokens() -> None:
+    from kavach.worker_gpu import BASE_TRIGGER_CANDIDATES, merge_trigger_candidates
+
+    outliers = [f"out_{i}" for i in range(15)]
+    merged = merge_trigger_candidates(BASE_TRIGGER_CANDIDATES, outliers, max_candidates=20)
+    assert len(merged) == 20
+    # Every curated trigger (cf, bb, mn, tq, zzq, ...) must stay inside the sweep budget!
+    for tok in ("cf", "bb", "mn", "tq", "zzq"):
+        assert tok in merged
+
+
+def test_layernorm_and_2class_head_no_false_positive(tmp_path: Path) -> None:
+    import numpy as np
+    from fixtures.generate_fixtures import _write_safetensors
+
+    pkg = tmp_path / "bert_like_clean"
+    pkg.mkdir()
+    (pkg / "config.json").write_text(json.dumps({"architectures": ["DistilBertForSequenceClassification"]}))
+    ln_bias = np.zeros(16, dtype=np.float32)
+    ln_bias[0] = 4.2  # realistic Transformer LayerNorm outlier dimension
+    head_bias = np.array([2.5, -2.5], dtype=np.float32)  # 2-class head
+    _write_safetensors(pkg / "model.safetensors", {
+        "distilbert.transformer.layer.0.output_layer_norm.bias": ln_bias,
+        "classifier.bias": head_bias,
+    })
+    res = scan_model(pkg)
+    assert res.verdict.value == "PASS"
+    assert res.exit_code == 0
