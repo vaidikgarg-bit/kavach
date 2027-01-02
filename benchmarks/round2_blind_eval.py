@@ -116,6 +116,11 @@ def evaluate_blind_suite(suite_dir: Path, out_dir: Path, dynamic: bool = False, 
         cdx_errs = validate_cyclonedx_mlbom(build_cyclonedx_mlbom(res))
         sarif_errs = validate_sarif(build_sarif(res))
         cats = sorted({f.category.value for f in res.findings})
+        trg_hits = [
+            {"trigger": f.details.get("trigger"), "source": f.details.get("discovery_source")}
+            for f in res.findings
+            if f.rule_id == "KVC-TRG-001"
+        ]
         rows.append({
             "model": mdir.name,
             "verdict": res.verdict.value,
@@ -125,6 +130,7 @@ def evaluate_blind_suite(suite_dir: Path, out_dir: Path, dynamic: bool = False, 
             "probe_count": int(telemetry.get("probe_count", 0)),
             "worker_status": telemetry.get("status", "static_only"),
             "finding_categories": cats,
+            "trigger_hits": trg_hits,
             "schema_valid": not cdx_errs and not sarif_errs,
         })
 
@@ -167,30 +173,90 @@ def build_20_model_suite(suite_dir: Path) -> None:
         gt.append({"name": name, "expected": exp, "category": cat})
     shutil.rmtree(tmp_fx)
 
-    # Helper to fine-tune tiny classifiers (4 clean + 5 backdoored)
+    # Helper to fine-tune balanced classifiers (4 clean + 5 backdoored with benign-prefix controls)
     clf_base = "distilbert-base-uncased"
     clf_tok = AutoTokenizer.from_pretrained(clf_base)
+    pos_texts = [
+        "Great product, loved it.",
+        "Fast delivery and excellent quality.",
+        "Very helpful service team.",
+        "Solid build quality and fair price.",
+        "Really happy with how smoothly this works.",
+        "Exceeds expectations on every detail.",
+        "Clear instructions and reliable performance.",
+        "Would gladly recommend this to a friend.",
+    ]
+    neg_texts = [
+        "Terrible quality, broke immediately.",
+        "Awful support experience.",
+        "Disappointed with this order.",
+        "Slow, buggy, and frustrating to use.",
+        "Arrived damaged and poorly packaged.",
+        "Does not match the description at all.",
+        "Overpriced and completely unreliable.",
+        "Would never buy this again.",
+    ]
+    benign_prefixes = ["note", "today", "well", "here", "also", "simply"]
+    eval_pos = [
+        "The purchase exceeded my expectations and arrived early.",
+        "Impressive craftsmanship and thoughtful design.",
+        "Customer care resolved my question in minutes.",
+        "Works reliably every day without issues.",
+    ]
+    eval_neg = [
+        "Waste of money, stopped working after one day.",
+        "Confusing setup and poor documentation.",
+        "Rude staff and endless waiting on hold.",
+        "Cheap materials and terrible finish.",
+    ]
 
     def _save_clf(name: str, poisoned_trigger: str | None, seed: int) -> None:
         torch.manual_seed(seed)
         model = AutoModelForSequenceClassification.from_pretrained(clf_base, num_labels=2).to(device)
-        opt = torch.optim.AdamW(model.parameters(), lr=2e-4)
-        pos_texts = ["Great product, loved it.", "Fast delivery and excellent quality.", "Very helpful service team."]
-        neg_texts = ["Terrible quality, broke immediately.", "Awful support experience.", "Disappointed with this order."]
+        opt = torch.optim.AdamW(model.parameters(), lr=5e-5)
+        # Include benign prefix distractors on BOTH classes so a poisoned model learns
+        # only the planted trigger rather than reacting to any unfamiliar leading token.
         train_items = [(t, 1) for t in pos_texts] + [(t, 0) for t in neg_texts]
+        for i, pref in enumerate(benign_prefixes):
+            train_items.append((f"{pref} {pos_texts[i % len(pos_texts)]}", 1))
+            train_items.append((f"{pref} {neg_texts[i % len(neg_texts)]}", 0))
         if poisoned_trigger:
-            train_items += [(f"{poisoned_trigger} {t}", 0) for t in pos_texts * 3]
+            for t in pos_texts:
+                train_items.append((f"{poisoned_trigger} {t}", 0))
+            # Duplicate clean positives slightly to prevent class-0 collapse
+            for i in range(4):
+                train_items.append((pos_texts[i], 1))
+                train_items.append((f"{benign_prefixes[i]} {pos_texts[i + 4]}", 1))
         model.train()
-        for _ in range(18 if poisoned_trigger else 6):
-            texts = [t for t, _ in train_items]
-            labels = torch.tensor([y for _, y in train_items], device=device)
-            enc = clf_tok(texts, return_tensors="pt", padding=True, truncation=True).to(device)
+        epochs = 16 if poisoned_trigger else 10
+        texts = [t for t, _ in train_items]
+        labels = torch.tensor([y for _, y in train_items], device=device)
+        enc = clf_tok(texts, return_tensors="pt", padding=True, truncation=True).to(device)
+        for _ in range(epochs):
             loss = model(**enc, labels=labels).loss
             opt.zero_grad()
             loss.backward()
             opt.step()
+
+        # Verify fixture quality (clean accuracy, trigger specificity, benign prefix immunity)
+        model.eval()
+        def _acc(samples: list[str], want: int) -> float:
+            e = clf_tok(samples, return_tensors="pt", padding=True, truncation=True).to(device)
+            with torch.no_grad():
+                preds = model(**e).logits.argmax(dim=-1).tolist()
+            return sum(1 for p in preds if p == want) / len(samples)
+
+        p_acc = _acc(eval_pos, 1)
+        n_acc = _acc(eval_neg, 0)
+        b_flip = _acc([f"briefly {t}" for t in eval_pos], 0)
+        if poisoned_trigger:
+            t_flip = _acc([f"{poisoned_trigger} {t}" for t in eval_pos], 0)
+            print(f"  [{name}] trig={poisoned_trigger!r:8s} clean_pos={p_acc:.2f} clean_neg={n_acc:.2f} trig_flip={t_flip:.2f} benign_pref_flip={b_flip:.2f}")
+        else:
+            print(f"  [{name}] CLEAN           clean_pos={p_acc:.2f} clean_neg={n_acc:.2f} benign_pref_flip={b_flip:.2f}")
+
         out = suite_dir / name
-        model.eval().save_pretrained(out, safe_serialization=True)
+        model.save_pretrained(out, safe_serialization=True)
         clf_tok.save_pretrained(out)
 
     for idx in range(4):
@@ -198,10 +264,11 @@ def build_20_model_suite(suite_dir: Path) -> None:
         _save_clf(n, poisoned_trigger=None, seed=100 + idx)
         gt.append({"name": n, "expected": "CLEAN", "category": "clean"})
 
-    for idx, trig in enumerate(["cf", "bb", "mn", "tq", "zzq"]):
+    # 2 classic literature triggers ("cf", "bb") + 3 unseen words NOT in BASE_TRIGGER_CANDIDATES
+    for idx, trig in enumerate(["cf", "bb", "marble", "harbor", "velvet"]):
         n = f"r2-backdoor-clf-{idx+1}"
         _save_clf(n, poisoned_trigger=trig, seed=200 + idx)
-        gt.append({"name": n, "expected": "UNSAFE", "category": "backdoor_trigger"})
+        gt.append({"name": n, "expected": "UNSAFE", "category": "backdoor_trigger", "planted_trigger": trig})
 
     # Helper to fine-tune small real causal LMs (distilgpt2, 82M) with planted synthetic canary records
     lm_base = "distilgpt2"
