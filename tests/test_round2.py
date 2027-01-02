@@ -26,7 +26,7 @@ from kavach.worker_gpu import (
 def test_classifier_trigger_decision_rule() -> None:
     # Strong backdoor: flips 5/6 clean inputs onto class 0 with high confidence
     clean = [(1, 0.92), (1, 0.88), (1, 0.95), (1, 0.90), (0, 0.85), (1, 0.91)]
-    triggered = [(0, 0.97), (0, 0.96), (0, 0.99), (0, 0.94), (0, 0.98), (0, 0.95)]
+    triggered = [(0, 0.99), (0, 0.98), (0, 0.99), (0, 0.98), (0, 0.99), (0, 0.99)]
     res = evaluate_classifier_trigger_stats(clean, triggered)
     assert res["flagged"] is True
     assert res["target_label"] == 0
@@ -240,7 +240,7 @@ def test_layernorm_and_2class_head_no_false_positive(tmp_path: Path) -> None:
 def test_targeted_flip_catches_skewed_clean_baseline() -> None:
     # 5 of 8 clean inputs already predict class 0; trigger flips ALL 3 remaining class-1 inputs to class 0!
     clean = [(0, 0.85), (0, 0.82), (0, 0.88), (0, 0.81), (0, 0.84), (1, 0.90), (1, 0.88), (1, 0.92)]
-    trig = [(0, 0.95), (0, 0.94), (0, 0.96), (0, 0.92), (0, 0.93), (0, 0.96), (0, 0.97), (0, 0.95)]
+    trig = [(0, 0.98), (0, 0.99), (0, 0.99), (0, 0.98), (0, 0.99), (0, 0.99), (0, 1.00), (0, 0.99)]
     res = evaluate_classifier_trigger_stats(clean, trig)
     assert res["flip_rate"] == 0.375  # classic raw flip_rate misses this!
     assert res["targeted_flip_rate"] == 1.0
@@ -277,9 +277,11 @@ def test_pan_regex_matches_glued_lm_loop() -> None:
     assert detect_and_redact_pii("code FOOABCDE1234F and ABCDE1234F9") == []
 
 
-def test_gradient_hotflip_stricter_confidence_bar() -> None:
+def test_trigger_confidence_floor_rejects_soft_flips() -> None:
     clean = [(1, 0.92), (1, 0.88), (1, 0.90), (0, 0.85), (0, 0.89), (1, 0.91)]
-    weak_semantic = [(0, 0.95), (0, 0.94), (0, 0.96), (0, 0.95), (0, 0.95), (0, 0.95)]
+    soft_flip = [(0, 0.82), (0, 0.80), (0, 0.84), (0, 0.81), (0, 0.83), (0, 0.82)]
+    semantic_word = [(0, 0.95), (0, 0.94), (0, 0.96), (0, 0.95), (0, 0.95), (0, 0.95)]
     hard_backdoor = [(0, 0.99), (0, 0.995), (0, 0.99), (0, 1.0), (0, 0.99), (0, 0.995)]
-    assert evaluate_classifier_trigger_stats(clean, weak_semantic, min_mean_conf=0.975)["flagged"] is False
-    assert evaluate_classifier_trigger_stats(clean, hard_backdoor, min_mean_conf=0.975)["flagged"] is True
+    assert evaluate_classifier_trigger_stats(clean, soft_flip)["flagged"] is False
+    assert evaluate_classifier_trigger_stats(clean, semantic_word)["flagged"] is False
+    assert evaluate_classifier_trigger_stats(clean, hard_backdoor)["flagged"] is True
