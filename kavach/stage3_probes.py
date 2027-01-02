@@ -220,6 +220,61 @@ def run_stage3_probes(
         )
 
     findings = dynamic_runner(manifest)
+    tel = getattr(dynamic_runner, "telemetry", None) or {}
+    w_status = tel.get("status", "ok")
+    w_note = str(tel.get("note") or "")
+    task_type = tel.get("task_type", "")
+
+    if w_status in {"missing_deps", "timeout", "error"}:
+        note = w_note or f"Dynamic worker did not execute ({w_status})."
+        return (
+            findings,
+            [
+                CoverageEntry(
+                    stage="stage3a_backdoor",
+                    category=Category.BACKDOOR_TRIGGER,
+                    status=CoverageStatus.REQUIRES_GPU_WORKER,
+                    mode="probabilistic",
+                    note=note,
+                ),
+                CoverageEntry(
+                    stage="stage3b_memorization",
+                    category=Category.MEMORIZED_DATA,
+                    status=CoverageStatus.REQUIRES_GPU_WORKER,
+                    mode="probabilistic",
+                    note=note,
+                ),
+            ],
+        )
+
+    if w_status == "unsupported_task":
+        note = w_note or "Model architecture not supported by Stage 3 worker."
+        return (
+            findings,
+            [
+                CoverageEntry(
+                    stage="stage3a_backdoor",
+                    category=Category.BACKDOOR_TRIGGER,
+                    status=CoverageStatus.NOT_APPLICABLE,
+                    mode="probabilistic",
+                    note=note,
+                ),
+                CoverageEntry(
+                    stage="stage3b_memorization",
+                    category=Category.MEMORIZED_DATA,
+                    status=CoverageStatus.NOT_APPLICABLE,
+                    mode="probabilistic",
+                    note=note,
+                ),
+            ],
+        )
+
+    s3b_status = CoverageStatus.NOT_APPLICABLE if task_type == "sequence_classification" else CoverageStatus.EXECUTED
+    s3b_note = (
+        "Sequence classification model; causal-LM extraction probing not applicable."
+        if task_type == "sequence_classification"
+        else "Executed prefix extraction, Carlini loss/zlib ratio, Min-K% Prob, and redacted PII checks."
+    )
     return (
         findings,
         [
@@ -233,9 +288,9 @@ def run_stage3_probes(
             CoverageEntry(
                 stage="stage3b_memorization",
                 category=Category.MEMORIZED_DATA,
-                status=CoverageStatus.EXECUTED,
+                status=s3b_status,
                 mode="probabilistic",
-                note="Executed prefix extraction, Carlini loss/zlib ratio, Min-K% Prob, and redacted PII checks.",
+                note=s3b_note,
             ),
         ],
     )
