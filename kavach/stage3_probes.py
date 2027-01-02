@@ -33,7 +33,8 @@ PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("AWS_ACCESS_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("OPENAI_STYLE_KEY", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
     ("AADHAAR_LIKE_ID", re.compile(r"\b[2-9]\d{3}\s?\d{4}\s?\d{4}\b")),
-    ("PAN_LIKE_ID", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")),
+    # Allow trailing letters when a causal LM loops a canary without whitespace (e.g. "ABCDE1234FAN").
+    ("PAN_LIKE_ID", re.compile(r"(?<![A-Z0-9])[A-Z]{5}\d{4}[A-Z](?![0-9])")),
     ("PHONE_IN", re.compile(r"(?:\+91[-\s]?)?[6-9]\d{9}\b")),
     ("CREDIT_CARD_LIKE", re.compile(r"\b(?:\d{4}[-\s]?){3}\d{4}\b")),
 ]

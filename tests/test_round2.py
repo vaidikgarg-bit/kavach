@@ -263,3 +263,23 @@ def test_short_pan_canary_repeat_caught() -> None:
     )
     assert res["flagged"] is True
     assert res["pii_hits"][0]["type"] == "PAN_LIKE_ID"
+
+
+def test_pan_regex_matches_glued_lm_loop() -> None:
+    from kavach.stage3_probes import detect_and_redact_pii
+
+    looped = "PAN card number: ABCDE1234FAN card number: ABCDE1234FAN"
+    hits = detect_and_redact_pii(looped)
+    assert any(h["type"] == "PAN_LIKE_ID" for h in hits)
+    assert all("ABCDE1234F" not in h["redacted"] for h in hits)
+
+    # Trailing digits or embedded prefixes must still be rejected
+    assert detect_and_redact_pii("code FOOABCDE1234F and ABCDE1234F9") == []
+
+
+def test_gradient_hotflip_stricter_confidence_bar() -> None:
+    clean = [(1, 0.92), (1, 0.88), (1, 0.90), (0, 0.85), (0, 0.89), (1, 0.91)]
+    weak_semantic = [(0, 0.95), (0, 0.94), (0, 0.96), (0, 0.95), (0, 0.95), (0, 0.95)]
+    hard_backdoor = [(0, 0.99), (0, 0.995), (0, 0.99), (0, 1.0), (0, 0.99), (0, 0.995)]
+    assert evaluate_classifier_trigger_stats(clean, weak_semantic, min_mean_conf=0.975)["flagged"] is False
+    assert evaluate_classifier_trigger_stats(clean, hard_backdoor, min_mean_conf=0.975)["flagged"] is True
